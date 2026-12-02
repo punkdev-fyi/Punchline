@@ -17,7 +17,7 @@ What the tests cover:
 | Shared shell logic (`internal/desktop/rebind.go`) | the rebind flow against a real core (success registers before persisting, Esc, unknown key, duplicate, key held elsewhere keeps the old binding, timeout, stale timeout, prompt failure, abort), hot key dispatch during a rebind, hot key table (replace only after success, ID wrap) |
 | MIDI | decoder (`internal/midi`), MIDI bindings in `hotkey` and settings, core (key freed, press, gating), shared router against a real core (pad captured, knob and release ignored, press zooms without a UI hop, duplicate refused), menu line, probe summary |
 | Menu model | every camera status line, per-camera zoom levels, hotkey problem, unavailable startup, tooltip |
-| Camera models (`cmd/punchline`) | each real model's discovered levels and raw values (Insta360 halfway 2x, PowerConf none), and that every model is wired into the app |
+| Camera models (`cmd/punchline`) | each real model's discovered levels and raw values (Insta360 halfway 2x, PowerConf none), the Insta360 tracking write (read-modify-write keeps the other 59 bytes, exact length, needs the vendor unit) and toggle (reads the real mode, refuses while switching), the gesture toggle (off remembers the mask, on restores it or all three), PowerConf without tracking, and that every model is wired into the app |
 | Settings | defaults, round trip, invalid fields, halfway key moved off a clash, bad per-camera entries, failed save leaves no temp files, clone independence |
 | macOS | key table coverage, LaunchAgent write/remove (against a temp `$HOME`), script plist = app plist, temporary-build refusal, single-instance lock and signalling, icon pixel conversion, USB path parsing and IOKit error text, opening a missing device |
 | Windows | key table coverage (runs in CI) |
@@ -43,6 +43,7 @@ Same commands on Windows and macOS.
 go run ./cmd/uvcprobe                       # ranges, current value, open time
 go run ./cmd/uvcprobe -device anker -sweep    # watch the preview: note where the image visibly changes
 go run ./cmd/uvcprobe -device anker -cycle 6  # per-command latency
+go run ./cmd/uvcprobe -controls               # macOS: advertised controls (privacy, pan/tilt, exposure...) and their values; read-only
 ```
 
 Run the probe again while Teams or Discord shows the camera to confirm control
@@ -70,3 +71,5 @@ while the camera is streaming.
 | 16 | Desktop isolated from camera / app logic (`internal/repocheck`) | auto | auto |
 | 17 | Halfway (not in spec): Insta360 menu shows 3 levels and F15 = 2×; PowerConf menu shows 2 and F15 reaches other apps | | |
 | 18 | MIDI (not in spec): Rebind a level to a RØDECaster pad, the pad zooms, the old key reaches other apps, a knob turned during Rebind is ignored | n/a (planned) | pass (pad binding and zoom, incl. rapid alternating 1×/4× presses) |
+| 19 | Tracking On/Off (not in spec): with the Insta360 circle green, press F16 (or its pad): blue, tracking; press again: green, stops; after the camera drops tracking by itself, one press turns it back on; PowerConf menu shows no Tracking entry | n/a (planned) | pass (F16 toggles blue/green both ways) |
+| 20 | Gestures On/Off (not in spec): press F17 with gestures on: palm no longer toggles tracking; press again: they work again; Link Controller shows the same state | n/a (planned) | pass (F17 toggles both ways) |

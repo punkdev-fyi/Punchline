@@ -407,7 +407,7 @@ func TestMonitorTriggerAndShutdownReleases(t *testing.T) {
 
 func levels(sn Snapshot) map[hotkey.Action]float64 {
 	m := map[hotkey.Action]float64{}
-	for _, l := range sn.Zoom {
+	for _, l := range sn.Actions {
 		m[l.Action] = l.Magnification
 	}
 	return m
@@ -438,8 +438,8 @@ func TestHalfwayOnlyForCamerasThatHaveIt(t *testing.T) {
 	if l := levels(sn); len(l) != 3 || l[hotkey.Halfway] != 2 || l[hotkey.CloseUp] != 4 {
 		t.Fatalf("camera b levels %v", l)
 	}
-	if sn.Zoom[1].Action != hotkey.Halfway {
-		t.Fatalf("order %+v", sn.Zoom)
+	if sn.Actions[1].Action != hotkey.Halfway {
+		t.Fatalf("order %+v", sn.Actions)
 	}
 	if k, ok := r.reg.get(hotkey.Halfway); !ok || k != "F15" {
 		t.Fatal("halfway not registered for camera b")
@@ -584,4 +584,127 @@ func TestMIDIPressGatedLikeKeys(t *testing.T) {
 	r.core.CancelRebind()
 	time.Sleep(20 * time.Millisecond)
 	r.waitCalls("a", []float64{1})
+}
+
+func waitTracking(t *testing.T, r *rig, id string, n int) []bool {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if c := r.cam.TrackingCalls(id); len(c) >= n {
+			return c
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("tracking calls %v; want %d", r.cam.TrackingCalls(id), n)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+func TestTrackingOnlyForCamerasThatCanTrack(t *testing.T) {
+	r := newRig(t, settings.Defaults())
+	r.cam.Add("a", "PowerConf-like", 4)
+	r.cam.Add("b", "Insta360-like", 4)
+	r.cam.SetHalfway("b", 2)
+	r.cam.SetTrackingCapable("b", true)
+	r.core.Start()
+	r.core.SelectCamera("a")
+	r.core.Rescan()
+	r.core.SyncHotkeys()
+	if _, ok := levels(r.core.Snapshot())[hotkey.Tracking]; ok {
+		t.Fatal("tracking offered for a camera without it")
+	}
+	if _, ok := r.reg.get(hotkey.Tracking); ok {
+		t.Fatal("F16 registered for a camera without tracking")
+	}
+	r.core.Press(hotkey.Tracking) // ignored
+
+	r.core.SelectCamera("b")
+	r.core.Rescan()
+	r.core.SyncHotkeys()
+	sn := r.core.Snapshot()
+	last := sn.Actions[len(sn.Actions)-1]
+	if last.Action != hotkey.Tracking || last.Magnification != 0 || len(sn.Actions) != 4 {
+		t.Fatalf("actions %+v", sn.Actions)
+	}
+	if k, ok := r.reg.get(hotkey.Tracking); !ok || k != "F16" {
+		t.Fatal("F16 not registered for a tracking camera")
+	}
+	r.core.Press(hotkey.Tracking) // off -> on
+	if c := waitTracking(t, r, "b", 1); !c[0] {
+		t.Fatalf("first press: tracking %v", c[0])
+	}
+	r.core.Press(hotkey.Tracking) // on -> off
+	if c := waitTracking(t, r, "b", 2); c[1] {
+		t.Fatal("second press didn't turn tracking off")
+	}
+	// The camera drops tracking by itself; the next press reads that and
+	// turns it on, rather than toggling a stale state off.
+	r.core.Press(hotkey.Tracking) // off -> on
+	waitTracking(t, r, "b", 3)
+	r.cam.SetTrackingState("b", false)
+	r.core.Press(hotkey.Tracking)
+	if c := waitTracking(t, r, "b", 4); !c[3] {
+		t.Fatal("press after the camera changed mode by itself went the wrong way")
+	}
+	if len(r.cam.TrackingCalls("a")) != 0 {
+		t.Fatal("tracking sent to the camera without it")
+	}
+}
+
+// Tracking and zoom have separate slots: a zoom press while a tracking
+// press is pending doesn't cancel it, and vice versa.
+func TestTrackingAndZoomDontSupersedeEachOther(t *testing.T) {
+	r := newRig(t, settings.Defaults())
+	r.cam.Add("b", "Insta360-like", 4)
+	r.cam.SetTrackingCapable("b", true)
+	r.core.Rescan()
+	r.waitCalls("b", []float64{1})
+	gate := make(chan struct{})
+	entered := make(chan struct{}, 10)
+	r.cam.OnSet(func(float64) { entered <- struct{}{}; <-gate })
+	r.core.Press(hotkey.CloseUp) // worker blocks inside this zoom
+	<-entered
+	r.core.Press(hotkey.Tracking) // pending
+	r.core.Press(hotkey.Normal)   // pending zoom: must not cancel tracking
+	r.cam.OnSet(nil)
+	close(gate)
+	r.waitCalls("b", []float64{1, 4, 1})
+	waitTracking(t, r, "b", 1)
+}
+
+func TestGesturesToggleOnlyWhereSupported(t *testing.T) {
+	r := newRig(t, settings.Defaults())
+	r.cam.Add("a", "PowerConf-like", 4)
+	r.cam.Add("b", "Insta360-like", 4)
+	r.cam.SetTrackingCapable("b", true)
+	r.cam.SetGesturesCapable("b", true)
+	r.core.Start()
+	r.core.SelectCamera("a")
+	r.core.Rescan()
+	r.core.SyncHotkeys()
+	if _, ok := r.reg.get(hotkey.Gestures); ok {
+		t.Fatal("F17 registered for a camera without gestures")
+	}
+	r.core.SelectCamera("b")
+	r.core.Rescan()
+	r.core.SyncHotkeys()
+	if k, ok := r.reg.get(hotkey.Gestures); !ok || k != "F17" {
+		t.Fatal("F17 not registered for a gesture camera")
+	}
+	sn := r.core.Snapshot()
+	if last := sn.Actions[len(sn.Actions)-1]; last.Action != hotkey.Gestures || last.Magnification != 0 {
+		t.Fatalf("actions %+v", sn.Actions)
+	}
+	r.core.Press(hotkey.Gestures) // on (mock default) -> off
+	r.core.Press(hotkey.Tracking) // separate slot: neither cancels the other
+	deadline := time.Now().Add(2 * time.Second)
+	for len(r.cam.GestureCalls("b")) < 1 || len(r.cam.TrackingCalls("b")) < 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("gestures %v tracking %v", r.cam.GestureCalls("b"), r.cam.TrackingCalls("b"))
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if r.cam.GestureCalls("b")[0] {
+		t.Fatal("first gesture press didn't switch gestures off")
+	}
 }

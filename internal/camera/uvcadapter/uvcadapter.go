@@ -21,10 +21,38 @@ type Model struct {
 	// HalfwayMagnification is an optional intermediate level (0 = none),
 	// for cameras whose full close-up is too much for some uses.
 	HalfwayMagnification float64
+	// Tracking, if set, is the vendor control that switches AI tracking.
+	Tracking *VendorMode
+	// Gestures, if set, is the vendor control that enables hand gestures.
+	Gestures *VendorBitmask
+}
+
+// VendorBitmask is a vendor extension unit control whose first byte holds
+// one enable bit per feature (e.g. per hand gesture). All is every bit the
+// model knows; 0 means everything off.
+type VendorBitmask struct {
+	GUID     string
+	Selector uint8
+	All      byte
+}
+
+// VendorMode is a vendor extension unit control whose first two bytes
+// select the camera's mode. Setting a mode is a read-modify-write of the
+// whole control at its exact length, so the rest of it (live state) is kept.
+type VendorMode struct {
+	GUID      string  // extension unit GUID
+	Selector  uint8   // control selector
+	On, Off   [2]byte // bytes 0-1 for tracking on / off
+	Switching byte    // byte 0 while a mode change is in progress
 }
 
 func (m Model) capability() camera.ZoomCapability {
-	return camera.ZoomCapability{MaxMagnification: m.MaxMagnification, HalfwayMagnification: m.HalfwayMagnification}
+	return camera.ZoomCapability{
+		MaxMagnification:     m.MaxMagnification,
+		HalfwayMagnification: m.HalfwayMagnification,
+		Tracking:             m.Tracking != nil,
+		Gestures:             m.Gestures != nil,
+	}
 }
 
 // Adapter discovers and opens the listed models through a uvc.Backend.
@@ -120,11 +148,13 @@ func (a *Adapter) Open(id camera.DeviceID) (camera.Device, error) {
 }
 
 type device struct {
-	mu    sync.Mutex
-	info  camera.DeviceInfo
-	model Model
-	ctl   uvc.Control
-	r     zoom.Range
+	mu       sync.Mutex
+	info     camera.DeviceInfo
+	model    Model
+	ctl      uvc.Control
+	r        zoom.Range
+	units    map[string]uint8 // vendor extension units by GUID, found on first use
+	gestures byte             // gesture bits to restore when switching gestures on
 }
 
 func (d *device) Info() camera.DeviceInfo { return d.info }
@@ -153,6 +183,127 @@ func (d *device) Magnification() (float64, error) {
 		return 0, err
 	}
 	return zoom.FromRaw(v, d.model.MaxMagnification, d.r), nil
+}
+
+// SetTracking sets the model's vendor mode control to tracking on or off
+// (camera.Tracker). The camera takes up to a second to switch; this returns
+// once the command is accepted, without waiting.
+func (d *device) SetTracking(on bool) error {
+	vm := d.model.Tracking
+	if vm == nil {
+		return camera.ErrUnsupported
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	unit, cur, err := d.readVendor(vm.GUID, vm.Selector, 2)
+	if err != nil {
+		return err
+	}
+	return d.writeMode(unit, cur, on)
+}
+
+// ToggleTracking reads the current mode and sets the opposite
+// (camera.Tracker). Any mode other than tracking (normal, whiteboard...)
+// counts as off, so a press always ends up somewhere predictable.
+func (d *device) ToggleTracking() (bool, error) {
+	vm := d.model.Tracking
+	if vm == nil {
+		return false, camera.ErrUnsupported
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	unit, cur, err := d.readVendor(vm.GUID, vm.Selector, 2)
+	if err != nil {
+		return false, err
+	}
+	if cur[0] == vm.Switching {
+		return false, camera.ErrBusy
+	}
+	on := cur[0] != vm.On[0]
+	return on, d.writeMode(unit, cur, on)
+}
+
+// writeMode writes cur back with bytes 0-1 set for tracking on or off.
+// Callers hold d.mu.
+func (d *device) writeMode(unit uint8, cur []byte, on bool) error {
+	vm := d.model.Tracking
+	b := vm.Off
+	if on {
+		b = vm.On
+	}
+	next := append([]byte(nil), cur...)
+	next[0], next[1] = b[0], b[1]
+	return d.ctl.(uvc.ExtensionWriter).Write(unit, vm.Selector, next)
+}
+
+// ToggleGestures reads the camera's gesture bits (camera.GestureController):
+// if any gesture is on it switches them all off and remembers which were on;
+// if all are off it switches the remembered ones (initially all) back on.
+func (d *device) ToggleGestures() (bool, error) {
+	gm := d.model.Gestures
+	if gm == nil {
+		return false, camera.ErrUnsupported
+	}
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	unit, cur, err := d.readVendor(gm.GUID, gm.Selector, 1)
+	if err != nil {
+		return false, err
+	}
+	next := append([]byte(nil), cur...)
+	on := cur[0] == 0
+	if on {
+		next[0] = d.gestures
+		if next[0] == 0 {
+			next[0] = gm.All
+		}
+	} else {
+		d.gestures = cur[0]
+		next[0] = 0
+	}
+	return on, d.ctl.(uvc.ExtensionWriter).Write(unit, gm.Selector, next)
+}
+
+// readVendor returns a vendor extension unit control's unit ID and whole
+// current value, which must be at least minLen bytes. Callers hold d.mu.
+func (d *device) readVendor(guid string, sel uint8, minLen int) (uint8, []byte, error) {
+	in, ok1 := d.ctl.(uvc.Inspector)
+	_, ok2 := d.ctl.(uvc.ExtensionWriter)
+	if !ok1 || !ok2 {
+		return 0, nil, fmt.Errorf("%s: vendor controls not available on this platform: %w", d.model.Name, camera.ErrUnsupported)
+	}
+	unit, ok := d.units[guid]
+	if !ok {
+		cs, err := in.Controls()
+		if err != nil {
+			return 0, nil, err
+		}
+		for _, e := range cs.Extensions {
+			if e.GUID == guid {
+				unit, ok = e.Unit, true
+			}
+		}
+		if !ok {
+			return 0, nil, fmt.Errorf("%s: no extension unit %s: %w", d.model.Name, guid, camera.ErrUnsupported)
+		}
+		if d.units == nil {
+			d.units = map[string]uint8{}
+		}
+		d.units[guid] = unit
+	}
+	l, err := in.Read(unit, sel, uvc.GetLen, 2)
+	if err != nil || len(l) < 2 {
+		return 0, nil, fmt.Errorf("%s: control %d/%d size: %v", d.model.Name, unit, sel, err)
+	}
+	size := int(l[0]) | int(l[1])<<8
+	if size < minLen {
+		return 0, nil, fmt.Errorf("%s: control %d/%d is %d bytes", d.model.Name, unit, sel, size)
+	}
+	cur, err := in.Read(unit, sel, uvc.GetCur, size)
+	if err != nil || len(cur) != size {
+		return 0, nil, fmt.Errorf("%s: reading control %d/%d: %v (%d of %d bytes)", d.model.Name, unit, sel, err, len(cur), size)
+	}
+	return unit, cur, nil
 }
 
 func (d *device) Close() error { return d.ctl.Close() }

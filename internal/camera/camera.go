@@ -28,6 +28,12 @@ type ZoomCapability struct {
 	// HalfwayMagnification is the model's intermediate level, or 0 when the
 	// model has none (then the halfway hotkey is not offered).
 	HalfwayMagnification float64
+	// Tracking reports that the device can switch its AI tracking on and
+	// off (it implements Tracker); the tracking hotkey is offered only then.
+	Tracking bool
+	// Gestures reports that the device's hand gestures can be switched on
+	// and off (it implements GestureController).
+	Gestures bool
 	// Description is free text for diagnostics, e.g. the raw range.
 	Description string
 }
@@ -48,6 +54,24 @@ type Device interface {
 	Close() error
 }
 
+// Tracker is implemented by devices with an AI tracking mode.
+type Tracker interface {
+	// SetTracking switches AI tracking on or off.
+	SetTracking(on bool) error
+	// ToggleTracking reads the camera's current mode and switches tracking
+	// to the opposite, so it stays right even when the camera changed mode
+	// by itself. It returns the new state, or ErrBusy while the camera is
+	// still switching from an earlier command.
+	ToggleTracking() (on bool, err error)
+}
+
+// GestureController is implemented by devices with hand gesture control.
+type GestureController interface {
+	// ToggleGestures switches gestures off if any are on (remembering
+	// which), or back on if all are off. It returns the new state.
+	ToggleGestures() (on bool, err error)
+}
+
 // Adapter discovers and opens one family of cameras.
 type Adapter interface {
 	Name() string
@@ -62,4 +86,5 @@ var (
 	ErrUnsupported     = errors.New("operation not supported by camera")
 	ErrZoomUnsupported = errors.New("camera does not expose a zoom control")
 	ErrClosed          = errors.New("camera closed")
+	ErrBusy            = errors.New("camera is busy switching modes")
 )

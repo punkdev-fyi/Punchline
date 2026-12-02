@@ -253,7 +253,11 @@ func videoFunctions(entry uint64) ([]vcFunction, error) {
 		return nil, err
 	}
 	defer C.pl_close(d)
-	return readFunctions(d)
+	cfg, err := readConfig(d)
+	if err != nil {
+		return nil, err
+	}
+	return parseVideoControl(cfg), nil
 }
 
 func openDev(entry uint64) (C.pl_dev, error) {
@@ -264,14 +268,16 @@ func openDev(entry uint64) (C.pl_dev, error) {
 	return d, nil
 }
 
-func readFunctions(d C.pl_dev) ([]vcFunction, error) {
+// readConfig returns the device's configuration descriptor (cached by the
+// USB stack; no bus traffic).
+func readConfig(d C.pl_dev) ([]byte, error) {
 	buf := C.malloc(65535)
 	defer C.free(buf)
 	n := C.int(65535)
 	if err := ioErr("GetConfigurationDescriptorPtr", C.pl_config(d, buf, &n)); err != nil {
 		return nil, err
 	}
-	return parseVideoControl(C.GoBytes(buf, n)), nil
+	return C.GoBytes(buf, n), nil
 }
 
 func parsePath(path string) (entry uint64, iface int, err error) {
@@ -303,16 +309,16 @@ func (iokit) Open(path string) (Control, error) {
 		}
 		return nil, err
 	}
-	fns, err := readFunctions(d)
+	cfg, err := readConfig(d)
 	if err != nil {
 		C.pl_close(d)
 		return nil, err
 	}
-	for _, f := range fns {
+	for _, f := range parseVideoControl(cfg) {
 		if int(f.Interface) != iface {
 			continue
 		}
-		return &control{dev: d, fn: f}, nil
+		return &control{dev: d, fn: f, cfg: cfg}, nil
 	}
 	C.pl_close(d)
 	return nil, fmt.Errorf("%w: no Video Control interface %d", ErrNoZoom, iface)
@@ -322,7 +328,69 @@ type control struct {
 	mu  sync.Mutex
 	dev C.pl_dev
 	fn  vcFunction
+	cfg []byte         // configuration descriptor, for Controls
 	buf unsafe.Pointer // C memory for request data
+}
+
+// Controls lists everything this camera's Video Control interface
+// advertises (Inspector).
+func (c *control) Controls() (Controls, error) {
+	for _, x := range parseControls(c.cfg) {
+		if x.Interface == c.fn.Interface {
+			return x, nil
+		}
+	}
+	return Controls{}, fmt.Errorf("uvc: no Video Control interface %d", c.fn.Interface)
+}
+
+// Write issues SET_CUR for a control of the given unit (ExtensionWriter).
+// The data must be exactly the control's GET_LEN.
+func (c *control) Write(unit, selector uint8, data []byte) error {
+	l, err := c.Read(unit, selector, GetLen, 2)
+	if err != nil {
+		return fmt.Errorf("uvc: GET_LEN before write: %w", err)
+	}
+	if len(l) < 2 || int(uint16(l[0])|uint16(l[1])<<8) != len(data) {
+		return fmt.Errorf("uvc: refusing write of %d bytes to unit %d selector 0x%02x (GET_LEN % x)", len(data), unit, selector, l)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dev == nil {
+		return ErrClosed
+	}
+	buf := C.malloc(C.size_t(len(data)))
+	defer C.free(buf)
+	copy(unsafe.Slice((*byte)(buf), len(data)), data)
+	var done C.uint32_t
+	idx := C.uint16_t(uint16(unit)<<8 | uint16(c.fn.Interface))
+	kr := C.pl_request(c.dev, reqTypeClassIfOut, uvcSetCur, C.uint16_t(uint16(selector)<<8), idx, buf, C.uint16_t(len(data)), &done)
+	return ioErr(fmt.Sprintf("SET_CUR unit %d selector 0x%02x", unit, selector), kr)
+}
+
+// Read issues a class GET request (GET_CUR, GET_MIN, ...) for a control of
+// the given unit and returns up to n bytes (Inspector). It never sets
+// anything: other request codes are refused.
+func (c *control) Read(unit, selector uint8, req Request, n int) ([]byte, error) {
+	if req&0x80 == 0 {
+		return nil, fmt.Errorf("uvc: request 0x%02x is not a GET", uint8(req))
+	}
+	if n < 1 || n > 4096 {
+		return nil, fmt.Errorf("uvc: bad length %d", n)
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.dev == nil {
+		return nil, ErrClosed
+	}
+	buf := C.malloc(C.size_t(n))
+	defer C.free(buf)
+	var done C.uint32_t
+	idx := C.uint16_t(uint16(unit)<<8 | uint16(c.fn.Interface))
+	kr := C.pl_request(c.dev, reqTypeClassIfIn, C.uint8_t(req), C.uint16_t(uint16(selector)<<8), idx, buf, C.uint16_t(n), &done)
+	if err := ioErr(fmt.Sprintf("GET 0x%02x unit %d selector 0x%02x", uint8(req), unit, selector), kr); err != nil {
+		return nil, err
+	}
+	return C.GoBytes(buf, C.int(done)), nil
 }
 
 func (c *control) index() C.uint16_t {

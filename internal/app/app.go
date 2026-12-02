@@ -80,11 +80,12 @@ type CameraEntry struct {
 	Selected bool
 }
 
-// ZoomLevel is one zoom action the selected camera offers.
-type ZoomLevel struct {
+// ActionEntry is one action the selected camera offers.
+type ActionEntry struct {
 	Action hotkey.Action
-	// Magnification is the level the action selects, or 0 when the camera
-	// has never been seen (its range is unknown).
+	// Magnification is the zoom level the action selects; 0 for actions
+	// that aren't zoom levels (Tracking), or when the camera has never been
+	// seen (its range is unknown).
 	Magnification float64
 }
 
@@ -100,9 +101,9 @@ type Snapshot struct {
 	Rebinding     bool
 	RebindAction  hotkey.Action
 	HotkeyProblem string
-	// Zoom lists the selected camera's zoom actions in menu order: Normal
-	// and Close-Up always, Halfway when the camera's model has one.
-	Zoom []ZoomLevel
+	// Actions lists the selected camera's actions in menu order: Normal and
+	// Close-Up always, Halfway and Tracking when the camera's model has them.
+	Actions []ActionEntry
 }
 
 // Core is the application core.
@@ -238,11 +239,11 @@ func (c *Core) Snapshot() Snapshot {
 	}
 	zc := c.selectedZoomLocked()
 	for _, a := range c.offeredLocked(zc) {
-		l := ZoomLevel{Action: a}
-		if zc.MaxMagnification > 0 {
+		l := ActionEntry{Action: a}
+		if zc.MaxMagnification > 0 && a.IsZoom() {
 			l.Magnification = c.targetFor(a, pref, zc)
 		}
-		sn.Zoom = append(sn.Zoom, l)
+		sn.Actions = append(sn.Actions, l)
 	}
 	return sn
 }
@@ -261,11 +262,24 @@ func (c *Core) selectedZoomLocked() camera.ZoomCapability {
 func (c *Core) offeredLocked(zc camera.ZoomCapability) []hotkey.Action {
 	out := make([]hotkey.Action, 0, len(hotkey.Actions))
 	for _, a := range hotkey.Actions {
-		if a != hotkey.Halfway || zc.HalfwayMagnification > 0 {
+		if c.offers(zc, a) {
 			out = append(out, a)
 		}
 	}
 	return out
+}
+
+// offers reports whether a camera with capability zc offers action a.
+func (c *Core) offers(zc camera.ZoomCapability, a hotkey.Action) bool {
+	switch a {
+	case hotkey.Halfway:
+		return zc.HalfwayMagnification > 0
+	case hotkey.Tracking:
+		return zc.Tracking
+	case hotkey.Gestures:
+		return zc.Gestures
+	}
+	return true
 }
 
 // SyncHotkeys registers exactly the hotkeys the selected camera offers
@@ -379,6 +393,16 @@ func (c *Core) Press(a hotkey.Action) {
 	if a == hotkey.Halfway && conn.cap.HalfwayMagnification == 0 {
 		c.mu.Unlock()
 		c.log.Printf("%s pressed: %s has no halfway level", a, conn.info.Name)
+		return
+	}
+	if !a.IsZoom() {
+		offered := c.offers(conn.cap, a)
+		c.mu.Unlock()
+		if !offered {
+			c.log.Printf("%s pressed: not supported by %s", a, conn.info.Name)
+			return
+		}
+		conn.submit(request{action: a, at: at})
 		return
 	}
 	mag := c.targetLocked(a, conn)
@@ -721,35 +745,40 @@ func (c *Core) deviceFailed(conn *connection, err error) {
 
 type request struct {
 	action hotkey.Action
-	mag    float64
+	mag    float64 // zoom actions
 	at     time.Time
 	quiet  bool
 }
 
 // connection owns an open device and a worker that applies the most recent
-// zoom request. Older pending requests are superseded, never queued.
+// request of each kind. Zoom has one slot and each camera feature (tracking,
+// gestures) has its own: a newer request supersedes an unsent one of the
+// same kind (never queued), but one kind never cancels another.
 type connection struct {
-	core   *Core
-	info   camera.DeviceInfo
-	dev    camera.Device
-	cap    camera.ZoomCapability
-	mu     sync.Mutex
-	req    chan request
-	quit   chan struct{}
-	done   chan struct{}
-	failed atomic.Bool
-	once   sync.Once
+	core     *Core
+	info     camera.DeviceInfo
+	dev      camera.Device
+	cap      camera.ZoomCapability
+	mu       sync.Mutex
+	zoom     *request                   // pending zoom
+	features map[hotkey.Action]*request // pending feature toggles
+	wake     chan struct{}
+	quit     chan struct{}
+	done     chan struct{}
+	failed   atomic.Bool
+	once     sync.Once
 }
 
 func newConnection(c *Core, dev camera.Device) *connection {
 	conn := &connection{
-		core: c,
-		info: dev.Info(),
-		dev:  dev,
-		cap:  dev.Capability(),
-		req:  make(chan request, 1),
-		quit: make(chan struct{}),
-		done: make(chan struct{}),
+		core:     c,
+		info:     dev.Info(),
+		dev:      dev,
+		cap:      dev.Capability(),
+		features: map[hotkey.Action]*request{},
+		wake:     make(chan struct{}, 1),
+		quit:     make(chan struct{}),
+		done:     make(chan struct{}),
 	}
 	go conn.run()
 	return conn
@@ -757,13 +786,20 @@ func newConnection(c *Core, dev camera.Device) *connection {
 
 func (cn *connection) submit(r request) {
 	cn.mu.Lock()
-	defer cn.mu.Unlock()
-	select {
-	case old := <-cn.req:
-		cn.core.log.Printf("%s superseded by %s", old.action, r.action)
-	default:
+	var old *request
+	if r.action.IsZoom() {
+		old, cn.zoom = cn.zoom, &r
+	} else {
+		old, cn.features[r.action] = cn.features[r.action], &r
 	}
-	cn.req <- r
+	if old != nil {
+		cn.core.log.Printf("%s superseded by %s", old.action, r.action)
+	}
+	cn.mu.Unlock()
+	select {
+	case cn.wake <- struct{}{}:
+	default: // the worker is already due to run
+	}
 }
 
 func (cn *connection) run() {
@@ -772,19 +808,65 @@ func (cn *connection) run() {
 		select {
 		case <-cn.quit:
 			return
-		case r := <-cn.req:
-			start := time.Now()
-			err := cn.dev.SetMagnification(r.mag)
-			if err != nil {
-				cn.core.log.Printf("%s %.2fx on %s failed: %v", r.action, r.mag, cn.info.Name, err)
-				cn.core.deviceFailed(cn, err)
-				continue
+		case <-cn.wake:
+			cn.mu.Lock()
+			z, fs := cn.zoom, cn.features
+			cn.zoom, cn.features = nil, map[hotkey.Action]*request{}
+			cn.mu.Unlock()
+			if z != nil {
+				cn.applyZoom(*z)
 			}
-			if !r.quiet {
-				cn.core.log.Printf("%s %.2fx: queued %v, command %v", r.action, r.mag, start.Sub(r.at), time.Since(start))
+			for _, a := range hotkey.Actions { // a fixed order
+				if r := fs[a]; r != nil {
+					cn.applyFeature(*r)
+				}
 			}
 		}
 	}
+}
+
+func (cn *connection) applyZoom(r request) {
+	start := time.Now()
+	if err := cn.dev.SetMagnification(r.mag); err != nil {
+		cn.core.log.Printf("%s %.2fx on %s failed: %v", r.action, r.mag, cn.info.Name, err)
+		cn.core.deviceFailed(cn, err)
+		return
+	}
+	if !r.quiet {
+		cn.core.log.Printf("%s %.2fx: queued %v, command %v", r.action, r.mag, start.Sub(r.at), time.Since(start))
+	}
+}
+
+// applyFeature toggles a camera feature (tracking from the camera's actual
+// current mode; gestures from their current bits). A failure is logged but
+// doesn't drop the camera: zoom may still work.
+func (cn *connection) applyFeature(r request) {
+	var toggle func() (bool, error)
+	switch r.action {
+	case hotkey.Tracking:
+		if tr, ok := cn.dev.(camera.Tracker); ok {
+			toggle = tr.ToggleTracking
+		}
+	case hotkey.Gestures:
+		if gc, ok := cn.dev.(camera.GestureController); ok {
+			toggle = gc.ToggleGestures
+		}
+	}
+	if toggle == nil {
+		cn.core.log.Printf("%s: not supported by %s", r.action, cn.info.Name)
+		return
+	}
+	start := time.Now()
+	on, err := toggle()
+	if err != nil {
+		cn.core.log.Printf("%s on %s: %v", r.action, cn.info.Name, err)
+		return
+	}
+	state := "off"
+	if on {
+		state = "on"
+	}
+	cn.core.log.Printf("%s: now %s; queued %v, command %v", r.action, state, start.Sub(r.at), time.Since(start))
 }
 
 func (cn *connection) close() {

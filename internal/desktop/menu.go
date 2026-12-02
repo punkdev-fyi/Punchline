@@ -102,7 +102,7 @@ func BuildMenu(sn app.Snapshot, st StartupState, perm PermissionState, m MIDISta
 	items = append(items, sep(),
 		Item{Kind: KindCommand, Text: "Hotkeys Enabled", Checked: sn.Enabled,
 			Disabled: sn.Rebinding, Cmd: Command{Kind: CmdToggleHotkeys}})
-	for _, l := range zoomLevels(sn) {
+	for _, l := range actionEntries(sn) {
 		a := l.Action
 		if sn.Rebinding && sn.RebindAction == a {
 			items = append(items, label(fmt.Sprintf("%s: press a key now (Esc cancels)", a)))
@@ -127,13 +127,13 @@ func BuildMenu(sn app.Snapshot, st StartupState, perm PermissionState, m MIDISta
 	return items
 }
 
-// zoomLevels is the selected camera's zoom actions; before the core reports
+// actionEntries is the selected camera's actions; before the core reports
 // any, Normal and Close-Up.
-func zoomLevels(sn app.Snapshot) []app.ZoomLevel {
-	if len(sn.Zoom) > 0 {
-		return sn.Zoom
+func actionEntries(sn app.Snapshot) []app.ActionEntry {
+	if len(sn.Actions) > 0 {
+		return sn.Actions
 	}
-	return []app.ZoomLevel{{Action: hotkey.Normal}, {Action: hotkey.CloseUp}}
+	return []app.ActionEntry{{Action: hotkey.Normal}, {Action: hotkey.CloseUp}}
 }
 
 // magText formats a magnification for the menu: " 2×", " 1.5×", or ""
@@ -177,8 +177,8 @@ func Tooltip(sn app.Snapshot) string {
 	keys := "Hotkeys disabled"
 	if sn.Enabled {
 		var parts []string
-		for _, l := range zoomLevels(sn) {
-			name := map[hotkey.Action]string{hotkey.Normal: "normal", hotkey.Halfway: "halfway", hotkey.CloseUp: "close-up"}[l.Action]
+		for _, l := range actionEntries(sn) {
+			name := map[hotkey.Action]string{hotkey.Normal: "normal", hotkey.Halfway: "halfway", hotkey.CloseUp: "close-up", hotkey.Tracking: "tracking", hotkey.Gestures: "gestures"}[l.Action]
 			parts = append(parts, fmt.Sprintf("%s %s", sn.Bindings.Get(l.Action), name))
 		}
 		keys = strings.Join(parts, " · ")

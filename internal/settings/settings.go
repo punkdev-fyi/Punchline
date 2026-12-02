@@ -43,6 +43,8 @@ type Settings struct {
 	NormalKey       string `json:"normalKey"`
 	HalfwayKey      string `json:"halfwayKey"`
 	CloseUpKey      string `json:"closeUpKey"`
+	TrackingKey     string `json:"trackingKey"`
+	GesturesKey     string `json:"gesturesKey"`
 	PreferredCamera string `json:"preferredCamera"`
 	// NormalZoom is the normal framing magnification.
 	NormalZoom float64 `json:"normalZoom"`
@@ -64,6 +66,8 @@ func Defaults() Settings {
 		NormalKey:      string(b.Normal),
 		HalfwayKey:     string(b.Halfway),
 		CloseUpKey:     string(b.CloseUp),
+		TrackingKey:    string(b.Tracking),
+		GesturesKey:    string(b.Gestures),
 		NormalZoom:     1,
 		CloseUpZoom:    0,
 		CameraZoom:     map[string]ZoomOverride{},
@@ -72,12 +76,14 @@ func Defaults() Settings {
 
 // Bindings returns the hotkey bindings.
 func (s Settings) Bindings() hotkey.Bindings {
-	return hotkey.Bindings{Normal: hotkey.Key(s.NormalKey), Halfway: hotkey.Key(s.HalfwayKey), CloseUp: hotkey.Key(s.CloseUpKey)}
+	return hotkey.Bindings{Normal: hotkey.Key(s.NormalKey), Halfway: hotkey.Key(s.HalfwayKey),
+		CloseUp: hotkey.Key(s.CloseUpKey), Tracking: hotkey.Key(s.TrackingKey), Gestures: hotkey.Key(s.GesturesKey)}
 }
 
 // WithBindings returns a copy with the given bindings.
 func (s Settings) WithBindings(b hotkey.Bindings) Settings {
 	s.NormalKey, s.HalfwayKey, s.CloseUpKey = string(b.Normal), string(b.Halfway), string(b.CloseUp)
+	s.TrackingKey, s.GesturesKey = string(b.Tracking), string(b.Gestures)
 	return s
 }
 
@@ -155,9 +161,11 @@ func Load(path string) (s Settings, problems []string, err error) {
 				bad("hotkeysEnabled", "not a boolean")
 			}
 		},
-		"normalKey":  keyField(&s.NormalKey, "normalKey", bad),
-		"halfwayKey": keyField(&s.HalfwayKey, "halfwayKey", bad),
-		"closeUpKey": keyField(&s.CloseUpKey, "closeUpKey", bad),
+		"normalKey":   keyField(&s.NormalKey, "normalKey", bad),
+		"halfwayKey":  keyField(&s.HalfwayKey, "halfwayKey", bad),
+		"closeUpKey":  keyField(&s.CloseUpKey, "closeUpKey", bad),
+		"trackingKey": keyField(&s.TrackingKey, "trackingKey", bad),
+		"gesturesKey": keyField(&s.GesturesKey, "gesturesKey", bad),
 		"preferredCamera": func(r json.RawMessage) {
 			var v string
 			if json.Unmarshal(r, &v) != nil || len(v) > 512 {
@@ -222,14 +230,25 @@ func Load(path string) (s Settings, problems []string, err error) {
 	}
 	if s.NormalKey == s.CloseUpKey {
 		problems = append(problems, "normalKey and closeUpKey are the same; using default bindings")
-		d := Defaults()
-		s.NormalKey, s.HalfwayKey, s.CloseUpKey = d.NormalKey, d.HalfwayKey, d.CloseUpKey
+		s = s.WithBindings(hotkey.DefaultBindings())
 	}
-	if s.HalfwayKey == s.NormalKey || s.HalfwayKey == s.CloseUpKey {
-		// Typically a file from before the halfway level whose normal or
-		// close-up key is F15: keep those, move halfway to a free key.
-		problems = append(problems, "halfwayKey clashes with another binding; using a free F-key")
-		s.HalfwayKey = freeKey(s.NormalKey, s.CloseUpKey)
+	// Bindings added later (halfway, tracking, gestures, in that order) give
+	// way on a clash, typically in a file from before they existed whose
+	// keys already use their defaults: keep the older bindings, move the
+	// newer one to a free key.
+	used := []string{s.NormalKey, s.CloseUpKey}
+	for _, k := range []struct {
+		name string
+		key  *string
+	}{{"halfwayKey", &s.HalfwayKey}, {"trackingKey", &s.TrackingKey}, {"gesturesKey", &s.GesturesKey}} {
+		for _, u := range used {
+			if *k.key == u {
+				problems = append(problems, k.name+" clashes with another binding; using a free F-key")
+				*k.key = freeKey(used...)
+				break
+			}
+		}
+		used = append(used, *k.key)
 	}
 	return s, problems, nil
 }

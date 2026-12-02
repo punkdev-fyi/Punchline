@@ -34,13 +34,16 @@ func TestBindingsValidate(t *testing.T) {
 	if err := DefaultBindings().Validate(); err != nil {
 		t.Fatal(err)
 	}
-	if err := (Bindings{Normal: "F13", Halfway: "F15", CloseUp: "F13"}).Validate(); !errors.Is(err, ErrDuplicate) {
+	if err := (Bindings{Normal: "F13", Halfway: "F15", CloseUp: "F13", Tracking: "F16", Gestures: "F17"}).Validate(); !errors.Is(err, ErrDuplicate) {
 		t.Errorf("duplicate: %v", err)
 	}
-	if err := (Bindings{Normal: "F13", Halfway: "F14", CloseUp: "F14"}).Validate(); !errors.Is(err, ErrDuplicate) {
+	if err := (Bindings{Normal: "F13", Halfway: "F14", CloseUp: "F14", Tracking: "F16", Gestures: "F17"}).Validate(); !errors.Is(err, ErrDuplicate) {
 		t.Errorf("halfway duplicate: %v", err)
 	}
-	if err := (Bindings{Normal: "F13", Halfway: "F15", CloseUp: "Nope"}).Validate(); !errors.Is(err, ErrUnsupportedKey) {
+	if err := (Bindings{Normal: "F13", Halfway: "F15", CloseUp: "F14", Tracking: "F13", Gestures: "F17"}).Validate(); !errors.Is(err, ErrDuplicate) {
+		t.Errorf("tracking duplicate: %v", err)
+	}
+	if err := (Bindings{Normal: "F13", Halfway: "F15", CloseUp: "Nope", Tracking: "F16", Gestures: "F17"}).Validate(); !errors.Is(err, ErrUnsupportedKey) {
 		t.Errorf("unsupported: %v", err)
 	}
 }
@@ -99,5 +102,16 @@ func TestMIDIBindings(t *testing.T) {
 	}
 	if err := CheckRebind(b, Normal, "MIDI CC 1/33"); err != nil {
 		t.Errorf("free MIDI: %v", err)
+	}
+}
+
+func TestIsZoom(t *testing.T) {
+	for a, want := range map[Action]bool{Normal: true, Halfway: true, CloseUp: true, Tracking: false, Gestures: false} {
+		if a.IsZoom() != want {
+			t.Errorf("%s: IsZoom %v", a, a.IsZoom())
+		}
+	}
+	if Gestures.String() != "Gestures On/Off" || DefaultBindings().Gestures != "F17" {
+		t.Error("gestures")
 	}
 }

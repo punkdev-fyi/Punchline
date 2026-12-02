@@ -49,15 +49,15 @@ func TestMenuRequiredItems(t *testing.T) {
 	}
 }
 
-func TestMenuShowsTheCamerasZoomLevels(t *testing.T) {
+func TestMenuShowsTheCamerasActions(t *testing.T) {
 	sn := base()
-	sn.Zoom = []app.ZoomLevel{{Action: hotkey.Normal, Magnification: 1}, {Action: hotkey.CloseUp, Magnification: 4}}
+	sn.Actions = []app.ActionEntry{{Action: hotkey.Normal, Magnification: 1}, {Action: hotkey.CloseUp, Magnification: 4}}
 	rb := find(BuildMenu(sn, StartupState{}, PermissionState{}, MIDIState{}), CmdRebind)
 	if len(rb) != 2 || rb[0].Text != "Rebind Normal Zoom 1× (F13)…" || rb[1].Text != "Rebind Close-Up 4× (F14)…" {
 		t.Fatalf("two-level camera: %+v", rb)
 	}
 
-	sn.Zoom = []app.ZoomLevel{
+	sn.Actions = []app.ActionEntry{
 		{Action: hotkey.Normal, Magnification: 1},
 		{Action: hotkey.Halfway, Magnification: 2},
 		{Action: hotkey.CloseUp, Magnification: 4},
@@ -66,7 +66,17 @@ func TestMenuShowsTheCamerasZoomLevels(t *testing.T) {
 	if len(rb) != 3 || rb[1].Text != "Rebind Halfway 2× (F15)…" || rb[1].Cmd.Action != hotkey.Halfway {
 		t.Fatalf("three-level camera: %+v", rb)
 	}
-	if tt := Tooltip(sn); !strings.Contains(tt, "F13 normal · F15 halfway · F14 close-up") {
+	sn.Actions = append(sn.Actions, app.ActionEntry{Action: hotkey.Tracking})
+	rb = find(BuildMenu(sn, StartupState{}, PermissionState{}, MIDIState{}), CmdRebind)
+	if len(rb) != 4 || rb[3].Text != "Rebind Tracking On/Off (F16)…" || rb[3].Cmd.Action != hotkey.Tracking {
+		t.Fatalf("tracking entry: %+v", rb)
+	}
+	sn.Actions = append(sn.Actions, app.ActionEntry{Action: hotkey.Gestures})
+	rb = find(BuildMenu(sn, StartupState{}, PermissionState{}, MIDIState{}), CmdRebind)
+	if len(rb) != 5 || rb[4].Text != "Rebind Gestures On/Off (F17)…" {
+		t.Fatalf("gestures entry: %+v", rb)
+	}
+	if tt := Tooltip(sn); !strings.Contains(tt, "F13 normal · F15 halfway · F14 close-up · F16 tracking · F17 gestures") || len([]rune(tt)) > 127 {
 		t.Error(tt)
 	}
 }
@@ -178,7 +188,7 @@ func TestMenuHotkeyProblemAndUnavailableStartup(t *testing.T) {
 
 func TestMenuBeforeCoreReportsLevels(t *testing.T) {
 	sn := base()
-	sn.Zoom = nil // e.g. a snapshot taken before the first scan
+	sn.Actions = nil // e.g. a snapshot taken before the first scan
 	rb := find(BuildMenu(sn, StartupState{}, PermissionState{}, MIDIState{}), CmdRebind)
 	if len(rb) != 2 || rb[0].Text != "Rebind Normal Zoom (F13)…" {
 		t.Fatalf("%+v", rb)

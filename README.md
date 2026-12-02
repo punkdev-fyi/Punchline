@@ -2,21 +2,44 @@
 
 Keyboard-triggered webcam zoom from the system tray, for delivering an
 unannounced close-up during Teams or Discord calls. Press **F14** for the
-close-up, **F13** to return to normal framing, and on cameras that offer it
-**F15** for a halfway zoom. No companion software, no window, no network.
+close-up, **F13** to return to normal framing, and on cameras that offer them
+**F15** for a halfway zoom, **F16** to switch AI tracking on or off and **F17**
+to switch hand gestures on or off. No companion
+software, no window, no network.
 
 Status: implemented on Windows and macOS (Apple Silicon). See [docs/PLAN.md](docs/PLAN.md).
 
 ## Supported cameras
 
-| Camera | USB ID | Integration | Zoom levels |
+| Camera | USB ID | Integration | Actions |
 |---|---|---|---|
 | Anker PowerConf C200 | 291a:3369 | standard UVC | normal 1×, close-up 4× (raw 100–400; magnification to be confirmed) |
 | Logitech StreamCam | 046d:0893 | standard UVC | normal 1×, close-up 2× (not yet tested on hardware) |
-| Insta360 Link 2 Pro | 2e1a:4c06 | standard UVC (no SDK) | normal 1×, halfway 2×, close-up 4× (raw 100–400, confirmed on hardware) |
+| Insta360 Link 2 Pro | 2e1a:4c06 | standard UVC + one vendor control (no SDK) | normal 1×, halfway 2×, close-up 4× (raw 100–400), **tracking on/off**, **gestures on/off** (macOS; confirmed on hardware) |
 
-Each camera model defines its levels; a halfway level is offered only where the
-model has one (`HalfwayMagnification` in its adapter).
+Each camera model defines its actions: a halfway level (`HalfwayMagnification`),
+AI tracking (`Tracking`) and gestures (`Gestures`, both vendor controls) are
+offered only where the model has them.
+
+**Tracking On/Off** toggles the Insta360's AI tracking with one button. Each
+press reads the camera's actual mode first, so it stays right even when the
+firmware has changed mode by itself: if the touch circle is green (not
+tracking), a press turns it blue (tracking), and vice versa. Any other mode
+(whiteboard, desk view) counts as not tracking. A press while the camera is
+still switching (about a second after a change) is ignored. It writes the
+camera's vendor mode control (read-modify-write at the control's exact
+length), found by community reverse-engineering and confirmed on firmware
+v0.2.9.8 (see [docs/CONTROLS.md](docs/CONTROLS.md)). macOS only for now: the
+Windows backend can't send vendor requests yet.
+
+**Gestures On/Off** switches the Insta360's hand gestures (palm for AI
+tracking, L for zoom, V for whiteboard), so talking with your hands doesn't
+trigger them. If any gesture is on, a press switches them all off and
+remembers which were on; the next press switches those back on (all three
+the first time). The setting is stored in the camera, so it stays as you left
+it after a restart. Found by switching each gesture off in Insta360 Link
+Controller between read-only snapshots; Link Controller isn't needed
+afterwards.
 
 ## Install (Windows)
 
@@ -79,14 +102,15 @@ the taskbar to keep it visible.
   the app never switches to another camera on its own.
 - **Hotkeys Enabled**: turns the hotkeys off (the keys then reach other apps
   as normal).
-- **Rebind …**: one entry per zoom level the selected camera offers, with its
+- **Rebind …**: one entry per action the selected camera offers, with its
   magnification and key, e.g. `Rebind Halfway 2× (F15)…`. A PowerConf shows two
-  (Normal Zoom, Close-Up); an Insta360 Link 2 Pro shows three. Press the new key
+  (Normal Zoom, Close-Up); an Insta360 Link 2 Pro shows five (plus Halfway,
+  Tracking On/Off and Gestures On/Off). Press the new key
   within 15 seconds; `Esc` cancels. The key is captured and not passed to the
   focused app. A key already used by another action, or held by another
-  application, is refused and the old binding stays. The halfway key is only
-  registered while the selected camera has a halfway level, so with other
-  cameras it stays free for other apps.
+  application, is refused and the old binding stays. The halfway, tracking and
+  gesture keys are only registered while the selected camera has those actions,
+  so with other cameras they stay free for other apps.
 - **Start at Login**: the same setting the script manages.
 - **Open Settings Folder**, **Quit**.
 
@@ -119,6 +143,8 @@ something changes:
   "hotkeysEnabled": true,
   "normalKey": "F13",
   "halfwayKey": "F15",
+  "trackingKey": "F16",
+  "gesturesKey": "F17",
   "closeUpKey": "F14",
   "preferredCamera": "insta360:2e1a:4c06",
   "normalZoom": 1,
@@ -150,6 +176,7 @@ go run ./cmd/uvcprobe               # list cameras and their raw UVC zoom ranges
 go run ./cmd/uvcprobe -sweep                # find a camera's visibly distinct zoom levels
 go run ./cmd/uvcprobe -cycle 6              # time absolute zoom commands
 go run ./cmd/uvcprobe -device anker -sweep  # pick by name (or list number) when several cameras have zoom
+go run ./cmd/uvcprobe -controls             # macOS: every control each camera advertises, values read with GET only
 ```
 
 | Path | Holds |
@@ -158,6 +185,7 @@ go run ./cmd/uvcprobe -device anker -sweep  # pick by name (or list number) when
 | `cmd/uvcprobe` | hardware diagnostic |
 | `cmd/midiprobe` | MIDI diagnostic (macOS for now) |
 | `cmd/mkicon` | writes the macOS app icon set from `internal/icon` (used by the install script) |
+| `docs/CONTROLS.md` | other camera controls (privacy via gimbal, gestures) probed on the Link 2 Pro |
 | `internal/midi` | MIDI input (macOS CoreMIDI via CGo) and message decoding; groundwork for MIDI triggers, see [docs/MIDI.md](docs/MIDI.md) |
 | `internal/app` | application core: selection, reconnection, zoom dispatch, hotkeys, rebinding |
 | `internal/camera` | the camera interface; `mock`, `uvcadapter`, `powerconf`, `streamcam`, `insta360` implement it |

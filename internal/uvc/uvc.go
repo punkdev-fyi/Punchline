@@ -45,6 +45,35 @@ type Backend interface {
 	Open(path string) (Control, error)
 }
 
+// Request is a UVC class GET request code.
+type Request uint8
+
+const (
+	GetCur  Request = 0x81
+	GetMin  Request = 0x82
+	GetMax  Request = 0x83
+	GetRes  Request = 0x84
+	GetLen  Request = 0x85 // control size in bytes (2-byte reply)
+	GetInfo Request = 0x86 // capabilities (1-byte reply): bit 0 GET, bit 1 SET
+	GetDef  Request = 0x87
+)
+
+// Inspector is implemented by controls whose backend can describe the
+// camera in full (macOS): every control it advertises, and read-only access
+// to their values. For diagnostics (uvcprobe -controls).
+type Inspector interface {
+	Controls() (Controls, error)
+	Read(unit, selector uint8, req Request, n int) ([]byte, error)
+}
+
+// ExtensionWriter is implemented by controls that can set a vendor
+// extension unit control (macOS). Write refuses data whose length differs
+// from the control's GET_LEN, since a wrong-sized write can hang some
+// firmware.
+type ExtensionWriter interface {
+	Write(unit, selector uint8, data []byte) error
+}
+
 var (
 	ErrUnsupportedPlatform = errors.New("uvc: not implemented on this platform")
 	ErrNoZoom              = errors.New("uvc: device has no zoom control")

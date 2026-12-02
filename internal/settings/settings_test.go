@@ -15,7 +15,7 @@ func TestMissingFileGivesDefaults(t *testing.T) {
 	if err != nil || len(p) != 0 {
 		t.Fatal(err, p)
 	}
-	if s.NormalKey != "F13" || s.HalfwayKey != "F15" || s.CloseUpKey != "F14" || !s.HotkeysEnabled || s.NormalZoom != 1 || s.HalfwayZoom != 0 || s.CloseUpZoom != 0 {
+	if s.NormalKey != "F13" || s.HalfwayKey != "F15" || s.CloseUpKey != "F14" || s.TrackingKey != "F16" || s.GesturesKey != "F17" || !s.HotkeysEnabled || s.NormalZoom != 1 || s.HalfwayZoom != 0 || s.CloseUpZoom != 0 {
 		t.Fatalf("%+v", s)
 	}
 }
@@ -52,7 +52,7 @@ func write(t *testing.T, body string) string {
 }
 
 func TestInvalidFieldsFallBack(t *testing.T) {
-	path := write(t, `{"version":1,"normalKey":"Shift","halfwayKey":"F16","closeUpKey":"f15","normalZoom":99,"closeUpZoom":"x","bogus":1,"hotkeysEnabled":false}`)
+	path := write(t, `{"version":1,"normalKey":"Shift","halfwayKey":"F18","closeUpKey":"f15","normalZoom":99,"closeUpZoom":"x","bogus":1,"hotkeysEnabled":false}`)
 	s, p, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
@@ -81,11 +81,28 @@ func TestDuplicateKeysReset(t *testing.T) {
 // keeps its bindings; halfway moves to the next free F-key.
 func TestHalfwayKeyMovedOffClash(t *testing.T) {
 	s, p, _ := Load(write(t, `{"version":1,"normalKey":"F13","closeUpKey":"F15"}`))
-	if s.NormalKey != "F13" || s.CloseUpKey != "F15" || s.HalfwayKey != "F16" || len(p) != 1 {
+	// Halfway moves to F16, pushing tracking (default F16) to F17, which
+	// pushes gestures (default F17) to F18.
+	if s.NormalKey != "F13" || s.CloseUpKey != "F15" || s.HalfwayKey != "F16" || s.TrackingKey != "F17" || s.GesturesKey != "F18" || len(p) != 3 {
 		t.Fatalf("%+v %q", s, p)
 	}
 	if err := s.Bindings().Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// An older file whose halfway key is F16 keeps it; tracking moves along.
+func TestTrackingKeyMovedOffClash(t *testing.T) {
+	s, p, _ := Load(write(t, `{"version":1,"normalKey":"F13","closeUpKey":"F14","halfwayKey":"F16"}`))
+	if s.HalfwayKey != "F16" || s.TrackingKey != "F15" || len(p) != 1 {
+		t.Fatalf("%+v %q", s, p)
+	}
+	if err := s.Bindings().Validate(); err != nil {
+		t.Fatal(err)
+	}
+	s, p, _ = Load(write(t, `{"version":1,"trackingKey":"midi cc 1/40"}`))
+	if s.TrackingKey != "MIDI CC 1/40" || len(p) != 0 {
+		t.Fatalf("%+v %q", s, p)
 	}
 }
 
@@ -200,5 +217,17 @@ func TestMIDIBindingsRoundTrip(t *testing.T) {
 	_, p, _ = Load(write(t, `{"version":1,"closeUpKey":"midi cc 99/1"}`))
 	if len(p) != 1 {
 		t.Fatalf("bad MIDI accepted: %q", p)
+	}
+}
+
+// The newest binding gives way: an older file using F17 for tracking keeps
+// it, and gestures moves to the next free F-key.
+func TestGesturesKeyMovedOffClash(t *testing.T) {
+	s, p, _ := Load(write(t, `{"version":1,"trackingKey":"F17"}`))
+	if s.TrackingKey != "F17" || s.GesturesKey != "F16" || len(p) != 1 {
+		t.Fatalf("%+v %q", s, p)
+	}
+	if err := s.Bindings().Validate(); err != nil {
+		t.Fatal(err)
 	}
 }

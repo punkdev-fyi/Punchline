@@ -14,13 +14,19 @@ import (
 type Action int
 
 const (
-	Normal  Action = iota
-	CloseUp        // the camera's maximum by default
-	Halfway        // an intermediate level, only on cameras whose model defines one
+	Normal   Action = iota
+	CloseUp         // the camera's maximum by default
+	Halfway         // an intermediate level, only on cameras whose model defines one
+	Tracking        // toggle the camera's AI tracking (cameras that have it)
+	Gestures        // toggle the camera's hand gestures (cameras that have them)
 )
 
-// Actions lists every action, in menu order (increasing zoom).
-var Actions = []Action{Normal, Halfway, CloseUp}
+// Actions lists every action, in menu order: zoom levels in increasing
+// order, then camera features.
+var Actions = []Action{Normal, Halfway, CloseUp, Tracking, Gestures}
+
+// IsZoom reports whether a sets a zoom level (rather than a camera feature).
+func (a Action) IsZoom() bool { return a == Normal || a == Halfway || a == CloseUp }
 
 func (a Action) String() string {
 	switch a {
@@ -30,6 +36,10 @@ func (a Action) String() string {
 		return "Halfway"
 	case CloseUp:
 		return "Close-Up"
+	case Tracking:
+		return "Tracking On/Off"
+	case Gestures:
+		return "Gestures On/Off"
 	}
 	return fmt.Sprintf("Action(%d)", int(a))
 }
@@ -153,14 +163,19 @@ func parseMIDI(s string) (MIDITrigger, bool) {
 
 // Bindings holds the key for each action.
 type Bindings struct {
-	Normal  Key
-	Halfway Key
-	CloseUp Key
+	Normal   Key
+	Halfway  Key
+	CloseUp  Key
+	Tracking Key
+	Gestures Key
 }
 
-// DefaultBindings are F13 for normal framing, F15 for halfway and F14 for
-// close-up (F14 predates the halfway level).
-func DefaultBindings() Bindings { return Bindings{Normal: "F13", Halfway: "F15", CloseUp: "F14"} }
+// DefaultBindings are F13 for normal framing, F14 for close-up, F15 for
+// halfway, F16 for tracking and F17 for gestures (in the order they were
+// added).
+func DefaultBindings() Bindings {
+	return Bindings{Normal: "F13", Halfway: "F15", CloseUp: "F14", Tracking: "F16", Gestures: "F17"}
+}
 
 // Get returns the key bound to a.
 func (b Bindings) Get(a Action) Key {
@@ -169,6 +184,10 @@ func (b Bindings) Get(a Action) Key {
 		return b.CloseUp
 	case Halfway:
 		return b.Halfway
+	case Tracking:
+		return b.Tracking
+	case Gestures:
+		return b.Gestures
 	}
 	return b.Normal
 }
@@ -180,6 +199,10 @@ func (b Bindings) With(a Action, k Key) Bindings {
 		b.CloseUp = k
 	case Halfway:
 		b.Halfway = k
+	case Tracking:
+		b.Tracking = k
+	case Gestures:
+		b.Gestures = k
 	default:
 		b.Normal = k
 	}

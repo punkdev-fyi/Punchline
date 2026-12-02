@@ -17,13 +17,35 @@ import (
 // confirmed a smooth zoom with 400 = 4x. The camera reports
 // no USB serial number, so its ID is port-independent only while it is the
 // only Link 2 Pro connected (see uvc.Node.StableID). Its 4x close-up is too
-// much for some shots, so it also offers a 2x halfway level.
+// much for some shots, so it also offers a 2x halfway level. It can also
+// switch its AI tracking and its hand gestures on and off through vendor
+// controls.
 var Link2Pro = uvcadapter.Model{
 	Name:                 "Insta360 Link 2 Pro",
 	VendorID:             0x2e1a,
 	ProductID:            0x4c06,
 	MaxMagnification:     4,
 	HalfwayMagnification: 2,
+	// AI tracking: byte 0 of the mode control (normal 0, tracking 1).
+	// Found by community reverse-engineering, then confirmed on this camera
+	// (firmware v0.2.9.8): the touch circle turns blue / green and tracking
+	// starts / stops. The control is 61 bytes on this firmware (52 on
+	// older ones), hence read-modify-write. See docs/CONTROLS.md.
+	Tracking: &uvcadapter.VendorMode{
+		GUID:      "faf1672d-b71b-4793-8c91-7b1c9b7f95f8",
+		Selector:  2,
+		On:        [2]byte{0x01, 0x00},
+		Off:       [2]byte{0x00, 0x00},
+		Switching: 0xff, // read for ~1 s after a change (observed)
+	},
+	// Hand gestures: a bitmask, found by switching each gesture off in Link
+	// Controller between read-only snapshots (docs/CONTROLS.md): bit 1
+	// palm (AI tracking), bit 2 L (zoom), bit 3 V (whiteboard).
+	Gestures: &uvcadapter.VendorBitmask{
+		GUID:     "faf1672d-b71b-4793-8c91-7b1c9b7f95f8",
+		Selector: 5,
+		All:      0x0e,
+	},
 }
 
 // New returns the Insta360 adapter.

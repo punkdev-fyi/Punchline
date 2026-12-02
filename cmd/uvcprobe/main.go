@@ -6,6 +6,10 @@
 //	uvcprobe -cycle 4                 alternate min/max, timing each command
 //	uvcprobe -set 200                 set a raw zoom value
 //	uvcprobe -device streamcam -sweep choose a device by list number or name
+//	uvcprobe -controls                list every control each camera advertises and read
+//	                                  the interesting values (GET only; changes nothing; macOS)
+//	uvcprobe -xu -device insta        dump vendor extension unit controls (GET only; diffable)
+//	uvcprobe -tracking on -device insta   Insta360: set AI tracking on/off (writes one vendor control)
 //
 // Without -device, the only camera that has a zoom control is used.
 package main
@@ -28,6 +32,9 @@ func main() {
 	sweep := flag.Bool("sweep", false, "step through the range one step per second")
 	pause := flag.Duration("pause", 2*time.Second, "pause between cycle commands")
 	reopen := flag.Bool("reopen", false, "with -cycle: open and close the device for every command")
+	controls := flag.Bool("controls", false, "list advertised controls and read their values (read-only; macOS)")
+	tracking := flag.String("tracking", "", "Insta360: on or off; sets the camera's mode by read-modify-write (macOS)")
+	xu := flag.Bool("xu", false, "dump vendor extension unit controls: size, capabilities, current value (read-only; macOS)")
 	flag.Parse()
 
 	b := uvc.System()
@@ -35,8 +42,30 @@ func main() {
 	if err != nil {
 		fail(err)
 	}
+	if *tracking != "" {
+		if *tracking != "on" && *tracking != "off" {
+			fail(fmt.Errorf("-tracking must be on or off"))
+		}
+		if err := setTracking(b, pick(b, nodes, *dev), *tracking == "on"); err != nil {
+			fail(err)
+		}
+		return
+	}
+	if *controls || *xu {
+		for i, n := range nodes {
+			if *dev != "" && *dev != strconv.Itoa(i) && !strings.Contains(strings.ToLower(n.Name), strings.ToLower(*dev)) {
+				continue
+			}
+			if *xu {
+				showExtensionUnits(b, n)
+			} else {
+				showControls(b, n)
+			}
+		}
+		return
+	}
 	if *set < 0 && *cycle == 0 && !*sweep {
-		list(b, nodes)
+		listDevices(b, nodes)
 		return
 	}
 	n := pick(b, nodes, *dev)
@@ -95,7 +124,7 @@ func main() {
 	c.Close()
 }
 
-func list(b uvc.Backend, nodes []uvc.Node) {
+func listDevices(b uvc.Backend, nodes []uvc.Node) {
 	if len(nodes) == 0 {
 		fmt.Println("no video capture devices")
 	}

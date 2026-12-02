@@ -23,12 +23,16 @@ type Adapter struct {
 }
 
 type state struct {
-	info    camera.DeviceInfo
-	maxMag  float64
-	present bool
-	calls   []float64
-	current float64
-	open    int
+	info     camera.DeviceInfo
+	maxMag   float64
+	present  bool
+	calls    []float64
+	current  float64
+	open     int
+	tracking []bool // tracking state after each SetTracking / ToggleTracking
+	trackOn  bool
+	gestures []bool // gesture state after each ToggleGestures
+	gestOn   bool
 }
 
 // New returns an empty adapter.
@@ -57,6 +61,35 @@ func (a *Adapter) SetHalfway(id string, mag float64) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.devices[camera.DeviceID(id)].info.Zoom.HalfwayMagnification = mag
+}
+
+// SetTrackingCapable gives a camera an AI tracking mode (Tracker).
+func (a *Adapter) SetTrackingCapable(id string, ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.devices[camera.DeviceID(id)].info.Zoom.Tracking = ok
+}
+
+// TrackingCalls returns the tracking state after each command, in order.
+func (a *Adapter) TrackingCalls(id string) []bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]bool(nil), a.devices[camera.DeviceID(id)].tracking...)
+}
+
+// SetGesturesCapable gives a camera switchable gestures, initially on.
+func (a *Adapter) SetGesturesCapable(id string, ok bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	s := a.devices[camera.DeviceID(id)]
+	s.info.Zoom.Gestures, s.gestOn = ok, ok
+}
+
+// GestureCalls returns the gesture state after each toggle, in order.
+func (a *Adapter) GestureCalls(id string) []bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return append([]bool(nil), a.devices[camera.DeviceID(id)].gestures...)
 }
 
 // SetPresent simulates unplugging or replugging a camera.
@@ -163,6 +196,52 @@ func (d *device) SetMagnification(mag float64) error {
 	d.s.calls = append(d.s.calls, mag)
 	d.s.current = mag
 	return nil
+}
+
+// SetTracking implements camera.Tracker for cameras given tracking.
+func (d *device) SetTracking(on bool) error {
+	d.a.mu.Lock()
+	defer d.a.mu.Unlock()
+	if d.closed {
+		return camera.ErrClosed
+	}
+	if !d.s.info.Zoom.Tracking {
+		return camera.ErrUnsupported
+	}
+	d.s.trackOn = on
+	d.s.tracking = append(d.s.tracking, on)
+	return nil
+}
+
+// ToggleTracking implements camera.Tracker: flips the mock's state.
+func (d *device) ToggleTracking() (bool, error) {
+	d.a.mu.Lock()
+	on := !d.s.trackOn
+	d.a.mu.Unlock()
+	return on, d.SetTracking(on)
+}
+
+// ToggleGestures implements camera.GestureController.
+func (d *device) ToggleGestures() (bool, error) {
+	d.a.mu.Lock()
+	defer d.a.mu.Unlock()
+	if d.closed {
+		return false, camera.ErrClosed
+	}
+	if !d.s.info.Zoom.Gestures {
+		return false, camera.ErrUnsupported
+	}
+	d.s.gestOn = !d.s.gestOn
+	d.s.gestures = append(d.s.gestures, d.s.gestOn)
+	return d.s.gestOn, nil
+}
+
+// SetTrackingState sets whether a camera is currently tracking, as if the
+// camera had changed mode by itself.
+func (a *Adapter) SetTrackingState(id string, on bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.devices[camera.DeviceID(id)].trackOn = on
 }
 
 func (d *device) Magnification() (float64, error) {
