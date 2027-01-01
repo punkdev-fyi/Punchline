@@ -71,6 +71,9 @@ macOS cannot tell Print Screen, Scroll Lock
 and Pause from `F13`, `F14` and `F15`, and does not deliver media and volume keys
 as keys.
 
+**MUST** treat the keypad's Enter as a key of its own on macOS. Windows cannot tell
+it from the main one, and binding Enter there takes both.
+
 **MUST** refuse all of these on macOS and say that they are not available.
 
 **MUST** hold exactly the keys of the actions on offer, and release them all when

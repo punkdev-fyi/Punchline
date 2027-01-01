@@ -60,9 +60,13 @@ var (
 
 var supported = buildSupported()
 
+// keypadEnter is bindable on macOS only: Windows does not tell the two Enter
+// keys apart, and binding Enter there takes both.
+const keypadEnter Key = "NumEnter"
+
 var lookup = func() map[string]Key {
-	m := make(map[string]Key, len(supported))
-	for _, k := range supported {
+	m := make(map[string]Key, len(supported)+1)
+	for _, k := range append(Supported(), keypadEnter) {
 		m[strings.ToLower(string(k))] = k
 	}
 	return m
@@ -96,7 +100,8 @@ func buildSupported() []Key {
 	return ks
 }
 
-// Supported returns every bindable keyboard key, in a stable order.
+// Supported returns the bindable keyboard keys, in a stable order, less the one
+// only macOS has (NumEnter).
 func Supported() []Key { return append([]Key(nil), supported...) }
 
 // Parse returns the canonical binding for a case-insensitive key name or

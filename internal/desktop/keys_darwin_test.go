@@ -31,3 +31,17 @@ func TestEverySupportedKeyIsMappedOrExcluded(t *testing.T) {
 		seen[c] = k
 	}
 }
+
+// The two Enter keys are separate keys on macOS. Binding one leaves the other to
+// other applications (DCU-030).
+func TestKeypadEnterIsItsOwnKey(t *testing.T) {
+	if captured := keyByCode[0x4C]; captured != "NumEnter" {
+		t.Errorf("keypad Enter captured as %q", captured)
+	}
+	if captured := keyByCode[0x24]; captured != "Enter" {
+		t.Errorf("Return captured as %q", captured)
+	}
+	if code, bindable := codeByKey["NumEnter"]; !bindable || code != 0x4C {
+		t.Errorf("NumEnter registers code 0x%02X, bindable %v", code, bindable)
+	}
+}

@@ -24,7 +24,7 @@ var codeByKey = map[hotkey.Key]uint16{
 	"Num0": 0x52, "Num1": 0x53, "Num2": 0x54, "Num3": 0x55, "Num4": 0x56,
 	"Num5": 0x57, "Num6": 0x58, "Num7": 0x59, "Num8": 0x5B, "Num9": 0x5C,
 	"NumMultiply": 0x43, "NumAdd": 0x45, "NumSubtract": 0x4E, "NumDecimal": 0x41,
-	"NumDivide": 0x4B,
+	"NumDivide": 0x4B, "NumEnter": 0x4C,
 
 	"Space": 0x31, "Tab": 0x30, "Enter": 0x24, "Backspace": 0x33,
 	"Insert": 0x72, // kVK_Help: the Insert position on PC keyboards
@@ -48,16 +48,12 @@ var unsupportedOnMac = map[hotkey.Key]bool{
 	"MediaNext": true, "MediaPrevious": true, "MediaStop": true, "MediaPlayPause": true,
 }
 
-const (
-	kvkEscape      = 0x35
-	kvkKeypadEnter = 0x4C
-)
+const kvkEscape = 0x35
 
 var keyByCode = func() map[uint16]hotkey.Key {
-	m := make(map[uint16]hotkey.Key, len(codeByKey)+1)
+	m := make(map[uint16]hotkey.Key, len(codeByKey))
 	for k, c := range codeByKey {
 		m[c] = k
 	}
-	m[kvkKeypadEnter] = "Enter" // both Enter keys bind as Enter
 	return m
 }()
