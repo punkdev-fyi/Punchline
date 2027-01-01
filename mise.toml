@@ -1,0 +1,47 @@
+# One command for each everyday job, for mise (https://mise.jdx.dev). `mise tasks`
+# lists them. Each only calls the project's own scripts and commands, which work
+# without mise.
+#
+# go.mod names the same Go, and continuous integration reads it from there.
+# internal/repocheck checks that the two agree. On macOS the C compiler comes from
+# the Xcode command line tools.
+#
+# refresh, status and remove are for macOS. Windows has scripts/windows/punchline.ps1.
+
+[tools]
+go = "1.27.3"
+
+[tasks.check]
+description = "Run every check, then build every program"
+run = "sh build.sh"
+
+[tasks."check:race"]
+description = "Run every check as continuous integration does, with the race detector"
+run = "sh build.sh race"
+
+[tasks.hooks]
+description = "Turn on the git hooks, once per clone"
+run = "git config core.hooksPath .githooks"
+
+[tasks.refresh]
+description = "Build Punchline, install it and restart it, which resets the camera's zoom"
+run = "scripts/macos/punchline.sh install"
+
+[tasks.status]
+description = "Show what is installed, whether it runs and whether it starts at login"
+run = "scripts/macos/punchline.sh status"
+
+[tasks.remove]
+description = "Uninstall Punchline, keeping its settings"
+confirm = "Uninstall Punchline from this Mac? Its settings are kept."
+run = "scripts/macos/punchline.sh uninstall --keep-settings"
+
+[tasks.cameras]
+description = "List the cameras connected and the zoom each offers, changing nothing"
+run = "go run ./cmd/uvcprobe"
+
+[tasks.midi]
+description = "Show what each MIDI pad sends, until Ctrl+C"
+# It runs until it is stopped, so it needs the terminal to itself.
+raw = true
+run = "go run ./cmd/midiprobe"

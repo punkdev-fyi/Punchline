@@ -17,6 +17,7 @@ Read on 1 January 2027, on the Mac used for development.
 | Operating system | macOS 27.3.1, build 26C91, arm64 |
 | macOS SDK | 27.3 |
 | Go | 1.27.5, and `go.mod` names 1.27.3 |
+| mise, optional | 2026.12.16 |
 | C compiler | Apple clang 21.0.0 (clang-2100.5.3.3) |
 
 The Windows machine used in November 2026 was not recorded.

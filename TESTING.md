@@ -51,8 +51,8 @@ go test -run '^$' -fuzz '^FuzzLoad$' -fuzztime 20s ./internal/settings
 
 `internal/repocheck` runs with the tests and refuses imports that cross the
 package boundaries, network imports, en and em dashes, runs of hyphens in prose,
-and names that are a single letter or say nothing. Each rule has a test that plants
-a violation.
+names that are a single letter or say nothing, and a `mise.toml` that names another
+Go than `go.mod`. Each rule has a test that plants a violation.
 
 ### Hardware test (opt-in)
 

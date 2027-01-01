@@ -206,6 +206,27 @@ They run `build.sh` before each commit and push. They also want commit messages
 written as `type(scope): summary` with a short body, refuse attribution lines,
 and push only `main` and tags.
 
+### With mise
+
+[mise](https://mise.jdx.dev) is optional. It fetches the right Go and gives each
+everyday job one command. Install it with `brew install mise`, then run `mise trust`
+here once.
+
+| Command | What it does |
+|---|---|
+| `mise run check` | Every check, then every program |
+| `mise run check:race` | The same with the race detector, as continuous integration runs it |
+| `mise run hooks` | Turns on the git hooks |
+| `mise run refresh` | Builds, installs and restarts Punchline, which resets the camera's zoom (macOS) |
+| `mise run status` | Shows what is installed and running (macOS) |
+| `mise run remove` | Uninstalls Punchline and keeps its settings (macOS) |
+| `mise run cameras` | Lists the cameras connected and their zoom |
+| `mise run midi` | Shows what each MIDI pad sends (macOS) |
+
+Each task only calls a script or command given above.
+
+### Packages
+
 | Path | Holds |
 |---|---|
 | `cmd/punchline` | entry point, wiring only |
