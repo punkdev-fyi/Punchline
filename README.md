@@ -101,7 +101,9 @@ No native libraries are bundled: the app links only to macOS system frameworks
 
 Click (or right-click) the magnifier in the notification area (Windows) or the
 menu bar (macOS). It is neon pink
-on a dark tile (Thyme's palette) when a press would zoom, muted otherwise.
+on a dark tile (the [Thyme theme](https://github.com/punkdev-fyi/thyme-theme)'s
+colours) when a press would zoom, muted otherwise. When it is muted, the hover text
+and the menu say why.
 Windows 11 puts new tray icons in the overflow (^) area at first; drag it onto
 the taskbar to keep it visible.
 

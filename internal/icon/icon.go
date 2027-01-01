@@ -4,7 +4,11 @@
 // turns the buffer into a native icon.
 package icon
 
-import "math"
+import (
+	"math"
+
+	"github.com/punkdev-fyi/thyme-theme"
+)
 
 // Style selects the icon's colours.
 type Style int
@@ -20,13 +24,12 @@ func hex(rawValue uint32) linearColour {
 	return linearColour{float64(rawValue>>16&0xff) / 255, float64(rawValue>>8&0xff) / 255, float64(rawValue&0xff) / 255}
 }
 
-// Thyme's theme: PanelFill, Outline, TimeText.
 var (
-	panelFill = hex(0x12131c)
+	panelFill = hex(thyme.PanelFill)
 	palette   = map[Style][2]linearColour{
 		//        outline          glyph
-		Active:   {hex(0xf59ef3), hex(0xf894f8)},
-		Inactive: {hex(0x5c4f63), hex(0x6e6175)},
+		Active:   {hex(thyme.OutlineColour), hex(thyme.PrimaryText)},
+		Inactive: {hex(thyme.MutedOutlineColour), hex(thyme.MutedPrimaryText)},
 	}
 )
 

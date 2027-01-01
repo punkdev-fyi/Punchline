@@ -2,7 +2,8 @@
 
 Read after [SPECIFICATION_MIDI.md](SPECIFICATION_MIDI.md). It adds DCU-028 to
 DCU-038, for changes made up to 2 December 2026, and a decision on function keys
-made on 1 January 2027.
+made on 1 January 2027. The muted icon's colours and words, and where the colours
+come from, were also settled on 1 January 2027, in DCU-028 and DCU-029.
 
 It replaces the name given in version 0.5, and the function keys DCU-006 requires
 on macOS. Everything else here adds detail to DCU-006 and DCU-008 to DCU-015.
@@ -13,7 +14,21 @@ on macOS. Everything else here adds detail to DCU-006 and DCU-008 to DCU-015.
 
 **MUST** use one drawing for the tray icon, the menu bar icon and the macOS
 application icon: a magnifying glass on a dark rounded tile with a neon pink
-outline, in Thyme's colours.
+outline, in the colours below.
+
+**MUST** take its colours from the
+[Thyme theme](https://github.com/punkdev-fyi/thyme-theme/blob/v1.1.0/docs/SPECIFICATION.md),
+version 1.1.0, when it is built, and never fetch them while it runs. The version is
+given here because the theme requires every tool to name the one it uses.
+
+| Part | When a press would act | Muted |
+|---|---|---|
+| Tile | `panel_fill`, `#12131c` | the same |
+| Outline | `outline_colour`, `#f59ef3` | `muted_outline_colour`, `#67476d` |
+| Magnifying glass | `primary_text`, `#f894f8` | `muted_primary_text`, `#68436f` |
+
+The muted colours replace `#5c4f63` and `#6e6175`, which were Punchline's own. They
+are about 2.3 to 1 against the tile, too faint to rely on.
 
 **MUST** leave the inside of the lens clear at every size. The handle joins the
 ring from outside.
@@ -25,29 +40,33 @@ use, so that it appears the same size as theirs.
 when hotkeys are disabled, the camera is not connected, or a hotkey could not be
 registered.
 
-**MUST** give the same state in words in the icon's hover text and in the menu, so
-that colour is never the only sign. The icon is read at the size of a menu bar, on
+**MUST** say in words, in both the icon's hover text and the menu, that the icon is
+muted and every reason why, so that colour is never the only sign. The line reads
+"Icon muted:" and then the reasons: hotkeys are disabled, the state of the camera,
+a hotkey could not be registered. It is absent when the icon is pink. The icon is read at the size of a menu bar, on
 light and dark backgrounds.
 
-**MUST** hold in the hover text the name, the camera and its state, any hotkey
-problem, and each action's binding. Windows shows at most 127 characters: bindings
-that do not fit are replaced as a whole by a pointer to the menu, never cut short.
+**MUST** hold in the hover text the name, the camera and its state, why the icon is
+muted when it is, and each action's binding while hotkeys are enabled. Windows shows
+at most 127 characters: bindings that do not fit are replaced as a whole by a pointer
+to the menu, never cut short. If that is still too long, the camera's line is cut,
+and never the reason the icon is muted.
 
 ## DCU-029: the menu
 
 **MUST** hold, in this order:
 
 1. the name, then the camera and its state
-2. the MIDI state from DCU-027, when there is something to say; on macOS, a notice
-   comes before it
-3. any hotkey problem, and any failure to save settings
-4. Select Camera, when there is a choice to make
-5. Hotkeys Enabled
-6. one Rebind entry for each action the camera offers, with its magnification
+2. why the icon is muted, when it is; on macOS, a notice comes before it
+3. the MIDI state from DCU-027, when there is something to say
+4. any hotkey problem, and any failure to save settings
+5. Select Camera, when there is a choice to make
+6. Hotkeys Enabled
+7. one Rebind entry for each action the camera offers, with its magnification
    where it has one and its current binding
-7. Start at Login
-8. Open Settings Folder
-9. Quit
+8. Start at Login
+9. Open Settings Folder
+10. Quit
 
 **MUST** order the actions as Normal Zoom, Halfway, Close-Up, Tracking On/Off,
 Gestures On/Off.

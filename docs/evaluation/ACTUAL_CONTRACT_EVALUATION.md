@@ -45,9 +45,11 @@ for the launch agents on the Mac, without administrator rights.
 
 This corrects an earlier record, which said that the state needs administrator rights.
 
-## Dependency
+## Dependencies
 
-One, `golang.org/x/sys` v0.49.0.
+Two. Both are pinned in `go.mod`, with their digests in `go.sum`.
+
+### `golang.org/x/sys` v0.49.0
 
 | Question | Answer |
 |---|---|
@@ -58,6 +60,26 @@ One, `golang.org/x/sys` v0.49.0.
 | Security | no network use, and no parsing of outside input |
 | Tests | the Windows job in continuous integration builds and tests against it |
 | Cost of replacing | the calls would be declared by hand in `internal/desktop` and `internal/uvc` |
+
+### `github.com/punkdev-fyi/thyme-theme` v1.1.0
+
+Recorded on 1 January 2027, when it was added. It is the first code shared with
+another punkdev repository.
+
+| Question | Answer |
+|---|---|
+| What it provides | the theme's colours, as constants. Punchline uses five |
+| Why not the standard library | it has no such colours, and a copy kept here had already drifted |
+| Maintenance and licence | punkdev's own repository, released the same day, MIT |
+| Size | one Go file of constants, with no dependencies of its own |
+| Platforms | all: it holds no code that runs |
+| Security | nothing runs, and nothing is fetched while Punchline runs |
+| Tests | `TestIconColoursMatchTheSpecification` compares drawn pixels with the specification, so a new version cannot change the icon unnoticed |
+| Cost of replacing | five constants in `internal/icon` |
+
+**Read**: its specification, `go.mod` and `thyme.go` at the tag, commit `56a8dbb`.
+**Run**: the `thyme.go` that Go downloaded has the digest in the release's
+`SHA256SUMS`, `38d322de...7cea68`.
 
 ## Reference implementations
 

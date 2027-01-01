@@ -1,7 +1,8 @@
 # Changelog
 
 What changed, per tag. Nothing has been tagged yet. There is no contract with
-another repository, and no shared code. Gates are in
+another repository. The icon's colours come from the shared
+[Thyme theme](https://github.com/punkdev-fyi/thyme-theme), version 1.1.0. Gates are in
 [HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md).
 
 ## Unreleased
@@ -21,6 +22,8 @@ another repository, and no shared code. Gates are in
 
 - Renamed from Disciplinary Close-Up to Punchline.
 - Function keys on macOS stop at `F20`.
+- The muted icon uses the theme's muted colours, `#67476d` and `#68436f`, and the
+  hover text and menu say that it is muted and why.
 - Names in the code say what they hold. Behaviour is unchanged.
 
 ### Fixed

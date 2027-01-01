@@ -90,6 +90,9 @@ func label(text string) Entry { return Entry{Kind: KindLabel, Text: text, Disabl
 // BuildMenu returns the tray / menu bar menu for a snapshot.
 func BuildMenu(snapshot app.Snapshot, state StartupState, permission PermissionState, midiState MIDIState) []Entry {
 	items := []Entry{label(product.DisplayName), label(CameraLine(snapshot))}
+	if line := mutedLine(snapshot); line != "" {
+		items = append(items, label(line))
+	}
 	if offered := midiLine(snapshot.Bindings, midiState); offered != "" {
 		items = append(items, label(offered))
 	}
@@ -200,31 +203,81 @@ func Tooltip(snapshot app.Snapshot) string { return hoverText(snapshot, windowsH
 
 // hoverText summarises state for the icon's hover text, within limit characters
 // when limit is above 0. Bindings that do not fit are left out as a whole, with a
-// pointer to the menu, because a list cut short reads as a complete one.
+// pointer to the menu, because a list cut short reads as a complete one. A long
+// camera line is cut before the reason the icon is muted.
 func hoverText(snapshot app.Snapshot, limit int) string {
-	bindings := "Hotkeys disabled"
-	if snapshot.Enabled {
-		var parts []string
-		for _, entry := range actionEntries(snapshot) {
-			name := map[hotkey.Action]string{hotkey.Normal: "normal", hotkey.Halfway: "halfway", hotkey.CloseUp: "close-up", hotkey.Tracking: "tracking", hotkey.Gestures: "gestures"}[entry.Action]
-			parts = append(parts, fmt.Sprintf("%s %s", snapshot.Bindings.Get(entry.Action), name))
-		}
-		bindings = strings.Join(parts, " · ")
+	camera := strings.TrimPrefix(CameraLine(snapshot), "Camera: ")
+	muted := mutedLine(snapshot)
+	if !snapshot.Enabled {
+		return joinHover(camera, muted, "", limit)
 	}
-	state := product.DisplayName + "\n" + strings.TrimPrefix(CameraLine(snapshot), "Camera: ") + "\n"
-	if snapshot.HotkeyProblem != "" {
-		state += "A hotkey could not be registered\n"
+	var parts []string
+	for _, entry := range actionEntries(snapshot) {
+		name := map[hotkey.Action]string{hotkey.Normal: "normal", hotkey.Halfway: "halfway", hotkey.CloseUp: "close-up", hotkey.Tracking: "tracking", hotkey.Gestures: "gestures"}[entry.Action]
+		parts = append(parts, fmt.Sprintf("%s %s", snapshot.Bindings.Get(entry.Action), name))
 	}
-	text := state + bindings
+	text := joinHover(camera, muted, strings.Join(parts, " · "), 0)
 	if limit > 0 && len([]rune(text)) > limit {
-		text = truncate(state+"Bindings: see the menu", limit)
+		return joinHover(camera, muted, "Bindings: see the menu", limit)
 	}
 	return text
 }
 
+// joinHover puts the product's name and the lines that are not empty under each
+// other, cutting the camera line when they pass a limit above 0.
+func joinHover(camera, muted, bindings string, limit int) string {
+	after := ""
+	for _, line := range []string{muted, bindings} {
+		if line != "" {
+			after += "\n" + line
+		}
+	}
+	before := product.DisplayName + "\n"
+	if limit > 0 {
+		camera = truncate(camera, limit-len([]rune(before+after)))
+	}
+	return before + camera + after
+}
+
 // Armed reports whether a press would zoom now (drives the icon style).
-func Armed(snapshot app.Snapshot) bool {
-	return snapshot.Enabled && snapshot.Status == app.StatusConnected && snapshot.HotkeyProblem == ""
+func Armed(snapshot app.Snapshot) bool { return len(mutedReasons(snapshot)) == 0 }
+
+// mutedLine says in words that the icon is muted and why, or is empty. The muted
+// colours are too faint to be the only sign.
+func mutedLine(snapshot app.Snapshot) string {
+	reasons := mutedReasons(snapshot)
+	if len(reasons) == 0 {
+		return ""
+	}
+	return "Icon muted: " + strings.Join(reasons, ", ")
+}
+
+// mutedReasons lists everything that stops a press from acting. The icon's style
+// and its words both come from here, so they cannot disagree.
+func mutedReasons(snapshot app.Snapshot) []string {
+	var reasons []string
+	if !snapshot.Enabled {
+		reasons = append(reasons, "hotkeys are disabled")
+	}
+	switch snapshot.Status {
+	case app.StatusConnected:
+	case app.StatusNoCamera:
+		reasons = append(reasons, "no supported camera")
+	case app.StatusSelectCamera:
+		reasons = append(reasons, "no camera chosen")
+	case app.StatusWaiting:
+		reasons = append(reasons, "camera disconnected")
+	case app.StatusConnecting:
+		reasons = append(reasons, "camera connecting")
+	case app.StatusError:
+		reasons = append(reasons, "camera error")
+	default:
+		reasons = append(reasons, "searching for a camera")
+	}
+	if snapshot.HotkeyProblem != "" {
+		reasons = append(reasons, "a hotkey could not be registered")
+	}
+	return reasons
 }
 
 func truncate(text string, limit int) string {
