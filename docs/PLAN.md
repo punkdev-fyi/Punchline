@@ -43,6 +43,7 @@ tested on hardware. Insta360 Link 2 Pro remains the second camera.
 | `cmd/midiprobe` | MIDI diagnostic (macOS for now) |
 | `cmd/mkicon` | writes the macOS app icon set from `internal/icon` (used by the install script) |
 | `docs/CONTROLS.md` | other camera controls (privacy via gimbal, gestures) probed on the Link 2 Pro |
+| `cmd/mkdemo` | draws the README's demonstration, `docs/images/punchline-demo.gif` (run by `scripts/record-demo.sh`) |
 | `internal/midi` | MIDI input (macOS CoreMIDI via CGo) and message decoding; groundwork for MIDI triggers, see [MIDI.md](MIDI.md) |
 | `internal/app` | application core: selection, reconnection, zoom dispatch, hotkeys, rebinding |
 | `internal/camera` | the camera interface; `mock`, `uvcadapter`, `powerconf`, `streamcam`, `insta360` implement it |

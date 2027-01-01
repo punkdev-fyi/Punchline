@@ -16,7 +16,7 @@ fi
 output=$(mktemp -d "${TMPDIR:-/tmp}/punchline-build.XXXXXX")
 trap 'rm -rf "$output"' EXIT
 
-for script in build.sh .githooks/*.sh .githooks/commit-msg .githooks/pre-commit .githooks/pre-push .githooks/tests/*.sh; do
+for script in build.sh scripts/record-demo.sh .githooks/*.sh .githooks/commit-msg .githooks/pre-commit .githooks/pre-push .githooks/tests/*.sh; do
     sh -n "$script"
 done
 bash -n scripts/macos/punchline.sh

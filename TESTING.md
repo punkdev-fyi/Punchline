@@ -7,7 +7,7 @@ CI (`.github/workflows/ci.yml`) runs on every push and pull request:
 | Job | Runs |
 |---|---|
 | test (macos-latest, windows-latest) | `./build.sh race`: gofmt, `go mod tidy` drift, `go vet`, `go test -race ./...`, every binary, Windows amd64/arm64 cross-builds with CGo off (as the install script builds), install-script syntax (bash); then 20 seconds of each fuzz target, and the PowerShell parser on the Windows script |
-| lint (ubuntu) | shellcheck on the macOS script |
+| lint (ubuntu) | shellcheck on the macOS script and `scripts/record-demo.sh` |
 | hooks (ubuntu) | the git hooks' own tests, and every commit message since the rules began |
 
 The git hooks run `./build.sh`, without the race detector, before each commit and push.
@@ -22,6 +22,7 @@ What the tests cover:
 | Menu model | every camera status line, per-camera zoom levels, hotkey problem, unavailable startup, tooltip, every state that mutes the icon explained in the menu and both hover texts |
 | Icon | drawing at each size, clear lens, and the pink and muted colours against the specification |
 | Camera models (`cmd/punchline`) | each real model's discovered levels and raw values (Insta360 halfway 2x, PowerConf none), the Insta360 tracking write (read-modify-write keeps the other 59 bytes, exact length, needs the vendor unit) and toggle (reads the real mode, refuses while switching), the gesture toggle (off remembers the mask, on restores it or all three), PowerConf without tracking, and that every model is wired into the app |
+| Demonstration (`cmd/mkdemo`) | the story's order, each zoom following its key, and the README's GIF: its size, length, repeat and frames matching the story |
 | Settings | defaults, round trip, invalid fields, halfway key moved off a clash, bad per-camera entries, failed save leaves no temp files, clone independence |
 | macOS | key table coverage, LaunchAgent write/remove (against a temp `$HOME`), script plist = app plist, temporary-build refusal, single-instance lock and signalling, icon pixel conversion, USB path parsing and IOKit error text, opening a missing device |
 | Windows | key table coverage (runs in CI) |

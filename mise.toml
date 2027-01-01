@@ -36,6 +36,10 @@ description = "Uninstall Punchline, keeping its settings"
 confirm = "Uninstall Punchline from this Mac? Its settings are kept."
 run = "scripts/macos/punchline.sh uninstall --keep-settings"
 
+[tasks.demo]
+description = "Draw the README's demonstration again, with no camera"
+run = "sh scripts/record-demo.sh"
+
 [tasks.cameras]
 description = "List the cameras connected and the zoom each offers, changing nothing"
 run = "go run ./cmd/uvcprobe"

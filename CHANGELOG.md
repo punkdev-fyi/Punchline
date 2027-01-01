@@ -16,6 +16,7 @@ another repository. The icon's colours come from the shared
 - MIDI pads as bindings, on macOS.
 - Tray and menu bar icon, rebinding, start at login, and install scripts.
 - The specification, and git hooks and continuous integration that run every check.
+- A drawn demonstration in the README, which `scripts/record-demo.sh` makes again.
 - `mise.toml`, with one command for each everyday job. mise is optional.
 - Checks for dashes and for names that say nothing, and fuzzing of every parser.
 
