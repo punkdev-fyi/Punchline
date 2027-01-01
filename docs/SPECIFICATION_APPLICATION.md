@@ -1,10 +1,11 @@
 # The application: additions to the specification
 
 Read after [SPECIFICATION_MIDI.md](SPECIFICATION_MIDI.md). It adds DCU-028 to
-DCU-038, for changes made up to 2 December 2026.
+DCU-038, for changes made up to 2 December 2026, and a decision on function keys
+made on 1 January 2027.
 
-It replaces the name given in version 0.5. Everything else here adds detail to
-DCU-006 and DCU-008 to DCU-015.
+It replaces the name given in version 0.5, and the function keys DCU-006 requires
+on macOS. Everything else here adds detail to DCU-006 and DCU-008 to DCU-015.
 
 ## DCU-028: name and icon
 
@@ -61,17 +62,18 @@ function keys, letters, digits, the number pad, navigation, punctuation and, on
 Windows, media keys. An ordinary key that is bound stops reaching other
 applications while hotkeys are enabled, which is accepted.
 
-macOS has no codes for `F21` to `F24`. It cannot tell Print Screen, Scroll Lock
+**MUST** support the function keys up to `F24` on Windows and up to `F20` on
+macOS. This replaces `F13` to `F24` in DCU-006 for macOS, which has no codes for
+the last four.
+
+macOS cannot tell Print Screen, Scroll Lock
 and Pause from `F13`, `F14` and `F15`, and does not deliver media and volume keys
 as keys.
 
-**MUST** refuse those on macOS and say that they are not available.
+**MUST** refuse all of these on macOS and say that they are not available.
 
 **MUST** hold exactly the keys of the actions on offer, and release them all when
 hotkeys are disabled.
-
-**DECIDE SD1** Whether DCU-006 should require `F21` to `F24` on macOS at all. See
-IMPLEMENTATION_DEVIATIONS.md.
 
 ## DCU-031: rebinding in detail
 

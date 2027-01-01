@@ -154,6 +154,7 @@ MIDI as the other kind of binding.
 **MUST** default to `F13` for normal framing and `F14` for close-up.
 
 **MUST** support `F13` to `F24`, programmable macro pads and ordinary keyboards.
+DCU-030 replaces the range of function keys for macOS.
 
 **MUST** refuse a binding that is a duplicate or is unavailable.
 

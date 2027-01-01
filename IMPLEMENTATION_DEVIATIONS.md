@@ -12,7 +12,7 @@ An entry marked open has no decision from the author yet.
 The software does not do what the specification says. These are bugs, unless
 marked fixed.
 
-### F1: tracking and gestures were offered on Windows, where they do not work (fixed)
+### FAULT-1: tracking and gestures were offered on Windows, where they do not work (fixed)
 
 - **Rule:** DCU-016, an action is offered only where it works on the platform.
 - **What happened:** with a Link 2 Pro on Windows, the menu listed both actions
@@ -24,7 +24,7 @@ marked fixed.
 - **Covering tests:** `TestInsta360WithoutVendorControlsOffersOnlyZoom`, and
   `TestVendorControlClaimMatchesTheControls`, which runs on both platforms.
 
-### F2: Start at Login can show as on when macOS has turned it off
+### FAULT-2: Start at Login can show as on when macOS has turned it off
 
 - **Rule:** DCU-037, the menu shows the true state.
 - **What happens:** after the application is switched off under Login Items in
@@ -34,7 +34,7 @@ marked fixed.
   administrator rights, which DCU-035 rules out.
 - **Covering test:** none yet.
 
-### F3: a settings problem could go unmentioned on Windows (fixed)
+### FAULT-3: a settings problem could go unmentioned on Windows (fixed)
 
 - **Rule:** DCU-029, the user is told when settings could not be read in full.
 - **What happened:** when a hotkey could not be registered at the same start, only
@@ -47,15 +47,13 @@ marked fixed.
 
 ## Departures from the specification
 
-### D1: `F21` to `F24` cannot be bound on macOS (open, SD1)
+### D1: `F21` to `F24` cannot be bound on macOS (closed, SD1)
 
-- **Rule:** DCU-006, support `F13` to `F24`.
+- **Rule:** DCU-006 as it was, support `F13` to `F24`.
 - **Instead:** macOS supports up to `F20` and refuses the rest with a reason.
 - **Why:** macOS has no key codes for them.
-- **Options:** limit DCU-006 to `F20` on macOS, or look for a way to read those
-  keys below the level of key codes, which would probably need a permission that
-  DCU-035 rules out.
-- **Recommendation:** limit DCU-006. Any pad can send `F13` to `F20` or MIDI.
+- **Decision:** 1 January 2027, the specification requires up to `F20` on macOS.
+  DCU-030 says so, and this is no longer a departure.
 - **Covering test:** the macOS key table test.
 
 ### D2: MIDI, tracking and gestures work on macOS only (open, SD2)
