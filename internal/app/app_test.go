@@ -2,6 +2,8 @@ package app
 
 import (
 	"errors"
+	"log"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -706,5 +708,49 @@ func TestGesturesToggleOnlyWhereSupported(t *testing.T) {
 	}
 	if r.cam.GestureCalls("b")[0] {
 		t.Fatal("first gesture press didn't switch gestures off")
+	}
+}
+
+type countingWriter struct {
+	mu   sync.Mutex
+	text strings.Builder
+}
+
+func (w *countingWriter) Write(line []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.text.Write(line)
+}
+
+func (w *countingWriter) count(phrase string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return strings.Count(w.text.String(), phrase)
+}
+
+// A camera that opens but refuses every command is retried with growing pauses
+// and logged once, then works again by itself when it recovers (DCU-018).
+func TestRefusingCameraIsRetriedWithPauses(t *testing.T) {
+	adapter, logged := mock.New("mock"), &countingWriter{}
+	adapter.Add("a", "Cam A", 4)
+	adapter.FailSet(errors.New("refused"))
+	core := New(Options{Adapters: []camera.Adapter{adapter}, Registrar: newReg(), Store: &fakeStore{},
+		Settings: settings.Defaults(), Logger: log.New(logged, "", 0), RetryDelay: 20 * time.Millisecond})
+	defer core.Shutdown()
+	core.Start()
+	time.Sleep(200 * time.Millisecond) // pauses of 20, 40, 80, 160
+	if opens := adapter.Opens(); opens < 2 || opens > 6 {
+		t.Errorf("opened %d times in 200 ms; want a few, with growing pauses", opens)
+	}
+	if lines := logged.count("refused"); lines != 1 {
+		t.Errorf("failure logged %d times; want once", lines)
+	}
+	adapter.FailSet(nil)
+	deadline := time.Now().Add(2 * time.Second)
+	for len(adapter.Calls("a")) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("not used again after recovering")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }

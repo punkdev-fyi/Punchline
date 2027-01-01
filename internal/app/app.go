@@ -71,6 +71,10 @@ type Options struct {
 	OnChange func()
 	// PollInterval is the fallback rescan period; 0 disables polling.
 	PollInterval time.Duration
+	// RetryDelay is the pause before reopening a camera that failed a command.
+	// It doubles with each failure in a row, up to ten times this; 0 means a
+	// second.
+	RetryDelay time.Duration
 }
 
 // CameraEntry is a camera shown in the menu.
@@ -122,6 +126,9 @@ type Core struct {
 	rebinding     bool
 	rebindAction  hotkey.Action
 	hotkeyProblem string
+	// failures counts camera commands that failed in a row. Retries wait
+	// longer each time, and only the first is logged.
+	failures int
 
 	// regMu guards registered and lastSync. Held across Registrar calls,
 	// which all happen on the shell's UI thread.
@@ -688,7 +695,9 @@ func (c *Core) Rescan() {
 	}
 	if toClose != nil {
 		toClose.close()
-		c.log.Printf("camera released: %s", toClose.info.Name)
+		if !c.retrying() {
+			c.log.Printf("camera released: %s", toClose.info.Name)
+		}
 	}
 	if needOpen {
 		c.connect(adapters[target.Adapter], target)
@@ -724,8 +733,11 @@ func (c *Core) connect(a camera.Adapter, info camera.DeviceInfo) {
 	c.conn = conn
 	c.status, c.detail = StatusConnected, ""
 	mag := c.targetLocked(hotkey.Normal, conn)
+	retrying := c.failures > 0
 	c.mu.Unlock()
-	c.log.Printf("camera connected: %s; %s", info.Name, conn.cap.Description)
+	if !retrying {
+		c.log.Printf("camera connected: %s; %s", info.Name, conn.cap.Description)
+	}
 	// Start from a known state: normal framing.
 	conn.submit(request{action: hotkey.Normal, mag: mag, at: time.Now(), quiet: true})
 }
@@ -738,9 +750,48 @@ func (c *Core) deviceFailed(conn *connection, err error) {
 	}
 	conn.failed.Store(true)
 	c.status, c.detail = StatusError, err.Error()
+	c.failures++
+	failures := c.failures
 	c.mu.Unlock()
+	pause := c.retryPause(failures)
+	if failures == 1 {
+		c.log.Printf("%s: %v; trying again in %v, then less often", conn.info.Name, err, pause)
+	}
 	c.notify()
-	c.TriggerRescan()
+	// A camera that opens but refuses commands would otherwise be reopened as
+	// fast as it can fail. Plugging one in still rescans at once.
+	time.AfterFunc(pause, c.TriggerRescan)
+}
+
+// retryPause is the wait after the given number of failures in a row.
+func (c *Core) retryPause(failures int) time.Duration {
+	first := c.opts.RetryDelay
+	if first <= 0 {
+		first = time.Second
+	}
+	longest := 10 * first
+	pause := first
+	for ; failures > 1 && pause < longest; failures-- {
+		pause *= 2
+	}
+	return min(pause, longest)
+}
+
+func (c *Core) retrying() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.failures > 0
+}
+
+// deviceWorked ends a run of failures.
+func (c *Core) deviceWorked(conn *connection) {
+	c.mu.Lock()
+	recovered := c.failures > 0
+	c.failures = 0
+	c.mu.Unlock()
+	if recovered {
+		c.log.Printf("%s: working again", conn.info.Name)
+	}
 }
 
 type request struct {
@@ -828,10 +879,10 @@ func (cn *connection) run() {
 func (cn *connection) applyZoom(r request) {
 	start := time.Now()
 	if err := cn.dev.SetMagnification(r.mag); err != nil {
-		cn.core.log.Printf("%s %.2fx on %s failed: %v", r.action, r.mag, cn.info.Name, err)
-		cn.core.deviceFailed(cn, err)
+		cn.core.deviceFailed(cn, fmt.Errorf("%s %.2fx failed: %w", r.action, r.mag, err))
 		return
 	}
+	cn.core.deviceWorked(cn)
 	if !r.quiet {
 		cn.core.log.Printf("%s %.2fx: queued %v, command %v", r.action, r.mag, start.Sub(r.at), time.Since(start))
 	}

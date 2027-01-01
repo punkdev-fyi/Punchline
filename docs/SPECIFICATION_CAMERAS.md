@@ -54,6 +54,10 @@ the zoom always starts from a known state.
 **MUST** notice a camera being plugged in or unplugged within about a second, and
 check again every 10 seconds in case the system did not say.
 
+**MUST** pause before trying again when a connected camera refuses a command: one
+second at first, doubling with each failure in a row up to 10 seconds. The fault
+is logged once, not at every try. Plugging a camera in ends the wait.
+
 ## DCU-019: zoom levels and commands
 
 **MUST** spread magnification evenly across the camera's range: 1x is its lowest
