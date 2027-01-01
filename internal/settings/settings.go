@@ -118,13 +118,24 @@ func Dir() (string, error) {
 	return filepath.Join(base, product.ShortName), nil
 }
 
+// readBounded reads at most one byte more than a settings file may hold, which
+// is enough to tell that it is too large.
+func readBounded(path string) ([]byte, error) {
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	return io.ReadAll(io.LimitReader(file, maxFileSize+1))
+}
+
 // Load reads path. A missing file yields defaults. Invalid fields are
 // replaced by their defaults and reported in problems (by field and reason,
 // never content). A file that cannot be understood at all is renamed to
 // path+".invalid" so a later save does not destroy it.
 func Load(path string) (loaded Settings, problems []string, err error) {
 	loaded = Defaults()
-	content, err := os.ReadFile(path)
+	content, err := readBounded(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return loaded, nil, nil
 	}

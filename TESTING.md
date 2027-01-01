@@ -6,7 +6,7 @@ CI (`.github/workflows/ci.yml`) runs on every push and pull request:
 
 | Job | Runs |
 |---|---|
-| test (macos-latest, windows-latest) | `./build.sh race`: gofmt, `go mod tidy` drift, `go vet`, `go test -race ./...`, every binary, Windows amd64/arm64 cross-builds with CGo off (as the install script builds), install-script syntax (bash); then the PowerShell parser on the Windows script |
+| test (macos-latest, windows-latest) | `./build.sh race`: gofmt, `go mod tidy` drift, `go vet`, `go test -race ./...`, every binary, Windows amd64/arm64 cross-builds with CGo off (as the install script builds), install-script syntax (bash); then 20 seconds of each fuzz target, and the PowerShell parser on the Windows script |
 | lint (ubuntu) | shellcheck on the macOS script |
 | hooks (ubuntu) | the git hooks' own tests, and every commit message since the rules began |
 
@@ -28,7 +28,30 @@ What the tests cover:
 
 Not unit tested: the native glue that only runs inside the app (Cocoa / Win32 calls, the keyboard hook, IOKit / DirectShow I/O). That is covered by the hardware test, the probe and the acceptance checklist below.
 
-Coverage (`go test -coverpkg=./internal/... ./...`): 71% of internal code; the core 93%, the shared rebind and hotkey code 100%.
+Coverage (`go test -coverpkg=./internal/... ./...`): 73% of internal code on macOS; the core 93%, the shared rebind and hotkey code 100%.
+
+### Fuzzing
+
+Everything that reads outside input has a target. One is run at a time:
+
+```bash
+go test -run '^$' -fuzz '^FuzzDescriptorParsers$' -fuzztime 20s ./internal/uvc
+```
+
+```bash
+go test -run '^$' -fuzz '^FuzzDecode$' -fuzztime 20s ./internal/midi
+```
+
+```bash
+go test -run '^$' -fuzz '^FuzzLoad$' -fuzztime 20s ./internal/settings
+```
+
+### Repository checks
+
+`internal/repocheck` runs with the tests and refuses imports that cross the
+package boundaries, network imports, en and em dashes, runs of hyphens in prose,
+and names that are a single letter or say nothing. Each rule has a test that plants
+a violation.
 
 ### Hardware test (opt-in)
 
@@ -54,7 +77,8 @@ while the camera is streaming.
 
 ## Acceptance checklist
 
-The criteria, under the same numbers, are in [SPECIFICATION.md](SPECIFICATION.md) and
+What has been run on which camera is in
+[HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md). The criteria, under the same numbers, are in [SPECIFICATION.md](docs/SPECIFICATION.md) and
 the files it lists.
 
 | # | Check | Windows | macOS |

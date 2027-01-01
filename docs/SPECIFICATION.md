@@ -53,7 +53,7 @@ out, because they say how the software is built and not what it does:
 
 The three added files were written from the source code, the install scripts and
 the records in [CONTROLS.md](CONTROLS.md), [MIDI.md](MIDI.md) and
-[TESTING.md](TESTING.md). Nothing in them was checked on a Windows machine when
+[TESTING.md](../TESTING.md). Nothing in them was checked on a Windows machine when
 they were written. Camera values marked as unconfirmed have not been seen on the
 hardware.
 
@@ -297,7 +297,7 @@ application stays out of scope.
 # Acceptance criteria
 
 Every criterion **MUST** pass on both macOS and Windows. Results are recorded in
-[TESTING.md](TESTING.md) under the same numbers. Criteria that need a camera, a
+[TESTING.md](../TESTING.md) under the same numbers. Criteria that need a camera, a
 call or a login are author gates.
 
 1. The platform's install script installs the application.

@@ -2,7 +2,7 @@
 # Every check, then the builds. The hooks run this on a copy, and CI runs it too.
 #     ./build.sh [race]
 # race runs the tests under the race detector. Needs macOS or Windows, and a C compiler on macOS.
-# docs/TESTING.md lists the checks that only CI runs.
+# TESTING.md lists the checks that only CI runs.
 set -eu
 cd "$(dirname "$0")"
 

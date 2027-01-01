@@ -12,7 +12,10 @@ software, no window, no network.
 Status: implemented on Windows and macOS (Apple Silicon). What it does is set by
 the [specification](docs/SPECIFICATION.md), and anything that falls short of it is
 in [IMPLEMENTATION_DEVIATIONS.md](IMPLEMENTATION_DEVIATIONS.md).
-[docs/PLAN.md](docs/PLAN.md) holds the design decisions and progress.
+[docs/PLAN.md](docs/PLAN.md) holds the design decisions and progress,
+[TESTING.md](TESTING.md) the checks,
+[HARDWARE_COMPATIBILITY.md](HARDWARE_COMPATIBILITY.md) what has been tried on real
+equipment, and [CHANGELOG.md](CHANGELOG.md) what changed.
 
 ## Supported cameras
 
@@ -218,7 +221,7 @@ and push only `main` and tags.
 | `internal/desktop` | tray/menu bar, hotkey registration, key capture, startup; the only GUI/OS shell code (Windows: Win32 in pure Go; macOS: Cocoa + Carbon hot keys via CGo) |
 | `internal/icon` | tray icon drawn into a pixel buffer |
 | `internal/eventlog` | capped local log |
-| `internal/repocheck` | enforces package boundaries and no network imports |
+| `internal/repocheck` | enforces package boundaries, no network imports, typography and naming |
 | `scripts/windows`, `scripts/macos` | install / startup / uninstall |
 
 ## Licence

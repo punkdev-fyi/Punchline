@@ -100,18 +100,46 @@ on a Windows machine.
 
 The software was written before the datum was applied to it.
 
-### D3: the repository does not meet every rule of the datum (open, SD3)
+### D3: older files did not meet the datum (closed, SD3)
 
-| Datum rule | State |
-|---|---|
-| 0.4 tests first | many tests were written after the code |
-| 0.5 naming | short and single letter names are common |
-| 0.8 typography | older documents, comments and some menu text use en or em dashes, and no scan runs in continuous integration |
-| 0.10 and 0.11 unknown fields | the settings file ignores an unknown field and replaces an invalid one, and reports both, where the datum refuses them. DCU-032 describes this, so that a typing error does not disable the application |
-| 0.10 fuzzing | the parsers of camera descriptors and MIDI messages have no fuzz harness |
-| Part 2 documents | `TESTING.md` is in `docs`. `CHANGELOG.md`, `HARDWARE_COMPATIBILITY.md` and the evaluation record do not exist. Their content is spread over `docs/PLAN.md`, `docs/CONTROLS.md`, `docs/MIDI.md` and `docs/TESTING.md` |
+- **Was:** short names throughout, dashes in older documents with no scan for them,
+  parsers without a fuzz harness, and no changelog, hardware record or evaluation
+  record. `TESTING.md` was in `docs`.
+- **Decision:** 1 January 2027, bring the older files into line now.
+- **Done:** 1 January 2027. Checks refuse short names and dashes, every parser is
+  fuzzed in continuous integration, and the documents exist.
+- **Covering tests:** `TestRepositoryNames`, `TestRepositoryProse`,
+  `FuzzDescriptorParsers`, `FuzzDecode` and `FuzzLoad`.
+- **Left as they are:** names that mirror an operating system's own, such as the
+  fields of a Windows structure, and `t` and `f` for the testing package's types.
+  What could not be closed is in D4 to D6.
 
-- **Options:** bring everything into line now, or apply the datum to new work and
-  bring older files into line as they change.
-- **Recommendation:** the second, except for the missing documents and the
-  typography scan, which are small and stop the gap growing.
+### D4: the settings file tolerates what it does not know (open, SD4)
+
+- **Rule:** datum 0.10 and 0.11, refuse unknown fields and give no silent default.
+- **Instead:** an unknown field is ignored and an invalid value is replaced by its
+  default. Both are reported to the user, so neither is silent. DCU-032 requires
+  this.
+- **Why:** a typing error in a file edited by hand would otherwise stop every hotkey.
+- **Options:** keep DCU-032, or refuse the whole file.
+- **Recommendation:** keep DCU-032.
+- **Covering tests:** `TestInvalidFieldsFallBack` and
+  `TestCameraZoomKeepsTheValidValues`.
+
+### D5: early tests were written after the code (permanent)
+
+- **Rule:** datum 0.4, a failing test comes first.
+- **Instead:** most of the software built before 1 January 2027 was tested afterwards.
+- **Why:** the datum was not applied yet. Only discarding and rewriting that code
+  would meet the rule.
+- **Since:** each fix made from 1 January 2027 began with a failing test.
+
+### D6: one linter rather than the strictest set (open, SD5)
+
+- **Rule:** datum 0.10, build clean under the strictest linting the language offers.
+- **Instead:** `go vet`, `gofmt`, the race detector and the repository's own checks.
+- **Why:** found while closing D3. A full linter is a new development tool and would
+  need its own pass over the code.
+- **Options:** add golangci-lint with every linter, or accept the present checks.
+- **Recommendation:** add it, as its own piece of work.
+- **Covering test:** none.
