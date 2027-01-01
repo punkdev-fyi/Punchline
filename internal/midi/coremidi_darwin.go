@@ -75,15 +75,17 @@ func (c *Client) Refresh() bool {
 			continue
 		}
 		s := Source{ID: int32(uid), Name: C.GoString(&name[0])}
-		now = append(now, s)
 		seen[s.ID] = true
 		if _, ok := c.connected[s.ID]; !ok {
-			if C.pl_midi_connect(C.int(i), uid) == 0 {
+			if status := C.pl_midi_connect(C.int(i), uid); status == 0 {
 				c.connected[s.ID] = s
+			} else {
+				s.Fault = fmt.Sprintf("OSStatus %d", int(status))
 			}
 		} else {
 			c.connected[s.ID] = s // name may change
 		}
+		now = append(now, s)
 	}
 	for id := range c.connected {
 		if !seen[id] {

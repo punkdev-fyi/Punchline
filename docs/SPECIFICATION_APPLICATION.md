@@ -52,7 +52,10 @@ that do not fit are replaced as a whole by a pointer to the menu, never cut shor
 Gestures On/Off.
 
 **MUST** tell the user when settings could not be read in full: by a notification
-on Windows, and by a line in the menu on macOS.
+on Windows, which waits for the tray icon at login, and by a line in the menu on
+macOS, after the camera and its state.
+
+**MUST** show a system alert saying why when the application cannot start.
 
 **MUST NOT** show the application in the macOS Dock or application switcher.
 

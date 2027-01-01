@@ -26,4 +26,6 @@ void pl_capture_text(const char *text); // ends capture, keeps the panel up
 void pl_capture_close(void);
 
 void pl_open_path(const char *path);
+// Shows a system alert and waits for it. Needs no running application.
+void pl_alert(const char *title, const char *text);
 void pl_watch_usb(void);

@@ -79,5 +79,6 @@ func main() {
 
 func fatal(err error) {
 	fmt.Fprintln(os.Stderr, product.ExeName+":", err)
+	desktop.ReportStartFailure(err) // at login or from Finder nobody sees stderr
 	os.Exit(1)
 }

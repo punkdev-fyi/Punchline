@@ -110,6 +110,9 @@ func printSources(ss []midi.Source) {
 	}
 	for _, s := range ss {
 		fmt.Printf("  %-40s id %d\n", s.Name, s.ID)
+		if s.Fault != "" {
+			fmt.Printf("    could not connect: %s\n", s.Fault)
+		}
 	}
 }
 

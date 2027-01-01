@@ -551,6 +551,16 @@ func goHotkey(id C.uint32_t) {
 	}
 }
 
+// ReportStartFailure shows a system alert saying why the application could not
+// start, and returns when it is dismissed.
+func ReportStartFailure(failure error) {
+	title, text := startFailureText(failure)
+	alertTitle, alertText := C.CString(title), C.CString(text)
+	defer C.free(unsafe.Pointer(alertTitle))
+	defer C.free(unsafe.Pointer(alertText))
+	C.pl_alert(alertTitle, alertText)
+}
+
 // ---- MIDI ---------------------------------------------------------------
 
 // startMIDI listens to every MIDI input (CoreMIDI is multi-client, so RØDE
@@ -578,10 +588,7 @@ func (s *Shell) startMIDI() {
 }
 
 func (s *Shell) setMIDISources(ss []midi.Source) {
-	names := make([]string, 0, len(ss))
-	for _, x := range ss {
-		names = append(names, x.Name)
-	}
+	names := midiInputNames(ss)
 	s.midiState.Sources = names
 	s.log.Printf("MIDI inputs: %v", names)
 }

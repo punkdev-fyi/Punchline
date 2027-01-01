@@ -20,6 +20,7 @@ func (s *Shell) Registrar() app.Registrar                   { return noReg{} }
 func (s *Shell) Changed()                                   {}
 func (s *Shell) Run(core *app.Core, notices []string) error { return ErrUnsupportedPlatform }
 func RequestQuit() bool                                     { return false }
+func ReportStartFailure(failure error)                      {}
 
 type noReg struct{}
 

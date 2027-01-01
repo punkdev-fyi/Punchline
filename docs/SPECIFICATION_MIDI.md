@@ -56,7 +56,8 @@ several share it. MIDI messages also reach those applications, unlike hotkeys.
 
 **MUST** show in the menu:
 
-- the names of the connected inputs, when there are any
+- the names of the inputs, when there are any, and why any of them could not be
+  connected, which is also logged
 - that no input is connected, when an action is bound to MIDI
 - the fault, when MIDI could not start
 - that MIDI is unavailable, when an action is bound to it on a platform without it

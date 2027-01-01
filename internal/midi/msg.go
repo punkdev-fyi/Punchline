@@ -99,6 +99,8 @@ func (m Message) String() string {
 type Source struct {
 	ID   int32  // stable per device where the OS provides it (CoreMIDI unique ID)
 	Name string // display name, e.g. "RØDECaster Pro II MIDI Function"
+	// Fault says why the source could not be connected; "" when it is heard.
+	Fault string
 }
 
 // Event is a message received from a source.

@@ -14,6 +14,7 @@ var (
 	modGdi32    = windows.NewLazySystemDLL("gdi32.dll")
 	modKernel32 = windows.NewLazySystemDLL("kernel32.dll")
 
+	procMessageBoxW               = modUser32.NewProc("MessageBoxW")
 	procRegisterClassExW          = modUser32.NewProc("RegisterClassExW")
 	procCreateWindowExW           = modUser32.NewProc("CreateWindowExW")
 	procDefWindowProcW            = modUser32.NewProc("DefWindowProcW")

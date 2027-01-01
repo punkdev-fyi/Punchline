@@ -96,3 +96,17 @@ func midiLine(b hotkey.Bindings, m MIDIState) string {
 	}
 	return ""
 }
+
+// midiInputNames names the inputs for the menu and the log, saying which could
+// not be connected.
+func midiInputNames(sources []midi.Source) []string {
+	names := make([]string, 0, len(sources))
+	for _, source := range sources {
+		name := source.Name
+		if source.Fault != "" {
+			name += " (could not connect: " + source.Fault + ")"
+		}
+		names = append(names, name)
+	}
+	return names
+}

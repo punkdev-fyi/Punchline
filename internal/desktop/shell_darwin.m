@@ -221,6 +221,14 @@ void pl_capture_close(void) {
 	}
 }
 
+void pl_alert(const char *title, const char *text) {
+	CFOptionFlags response = 0;
+	CFUserNotificationDisplayAlert(0, kCFUserNotificationStopAlertLevel, NULL, NULL, NULL,
+		(__bridge CFStringRef)[NSString stringWithUTF8String:title],
+		(__bridge CFStringRef)[NSString stringWithUTF8String:text],
+		NULL, NULL, NULL, &response);
+}
+
 void pl_open_path(const char *path) {
 	[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:path]]];
 }

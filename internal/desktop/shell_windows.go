@@ -52,6 +52,7 @@ type Shell struct {
 	iconSize int
 	trayUp   bool
 	lastTip  string
+	notices  noticeHolder
 	lastIcon icon.Style
 
 	wndProc  uintptr
@@ -153,6 +154,16 @@ func (s *Shell) Run(core *app.Core, notices []string) error {
 	s.shutdown()
 	s.release()
 	return nil
+}
+
+// messageBoxError is MB_ICONERROR with an OK button.
+const messageBoxError = 0x10
+
+// ReportStartFailure shows a system alert saying why the application could not
+// start, and returns when it is dismissed.
+func ReportStartFailure(failure error) {
+	title, text := startFailureText(failure)
+	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(utf16Ptr(text))), uintptr(unsafe.Pointer(utf16Ptr(title))), messageBoxError)
 }
 
 // RequestQuit asks a running instance to quit. It reports whether one was
@@ -320,6 +331,9 @@ func (s *Shell) addTray() {
 	n.Version = notifyIconV4
 	procShellNotifyIconW.Call(nimSetVersion, uintptr(unsafe.Pointer(&n)))
 	s.trayUp, s.lastTip, s.lastIcon = true, tip, st
+	if waiting, held := s.notices.release(); held {
+		s.notify(waiting.title, waiting.text, waiting.warning)
+	}
 }
 
 func (s *Shell) updateTray() {
@@ -352,7 +366,7 @@ func (s *Shell) removeTray() {
 // user just took and for problems that need attention.
 func (s *Shell) notify(title, text string, warn bool) {
 	s.log.Printf("notice: %s: %s", title, text)
-	if !s.trayUp {
+	if !s.notices.showNow(notice{title: title, text: text, warning: warn}, s.trayUp) {
 		return
 	}
 	n := s.nid()
