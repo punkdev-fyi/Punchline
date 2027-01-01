@@ -38,7 +38,8 @@ that do not fit are replaced as a whole by a pointer to the menu, never cut shor
 **MUST** hold, in this order:
 
 1. the name, then the camera and its state
-2. the MIDI state from DCU-027, when there is something to say
+2. the MIDI state from DCU-027, when there is something to say; on macOS, a notice
+   comes before it
 3. any hotkey problem, and any failure to save settings
 4. Select Camera, when there is a choice to make
 5. Hotkeys Enabled
@@ -61,32 +62,58 @@ macOS, after the camera and its state.
 
 ## DCU-030: keys
 
-**MUST** allow any single key without a modifier to be bound, `Esc` excepted: the
-function keys, letters, digits, the number pad, navigation, punctuation and, on
-Windows, media keys. An ordinary key that is bound stops reaching other
-applications while hotkeys are enabled, which is accepted.
+**MUST** allow a single key without a modifier to be bound when it has a name in
+this table. An ordinary key that is bound stops reaching other applications while
+hotkeys are enabled, which is accepted.
 
-**MUST** support the function keys up to `F24` on Windows and up to `F20` on
-macOS. This replaces `F13` to `F24` in DCU-006 for macOS, which has no codes for
-the last four.
+| Keys | Names in the menu and the settings file |
+|---|---|
+| Function | `F1` to `F24` on Windows, `F1` to `F20` on macOS |
+| Letters and digits | `A` to `Z`, `0` to `9` |
+| Number pad | `Num0` to `Num9`, `NumMultiply`, `NumAdd`, `NumSubtract`, `NumDecimal`, `NumDivide`, and `NumEnter` on macOS |
+| Editing | `Space`, `Tab`, `Enter`, `Backspace`, `Insert`, `Delete` |
+| Moving | `Home`, `End`, `PageUp`, `PageDown`, `Up`, `Down`, `Left`, `Right` |
+| Punctuation | `Minus`, `Equals`, `LeftBracket`, `RightBracket`, `Backslash`, `Semicolon`, `Quote`, `Backquote`, `Comma`, `Period`, `Slash` |
+| Other | `Menu`, and on Windows `PrintScreen`, `ScrollLock`, `Pause` |
+| Volume and media, Windows only | `VolumeMute`, `VolumeDown`, `VolumeUp`, `MediaNext`, `MediaPrevious`, `MediaStop`, `MediaPlayPause` |
 
-macOS cannot tell Print Screen, Scroll Lock
-and Pause from `F13`, `F14` and `F15`, and does not deliver media and volume keys
-as keys.
+Letters and punctuation mean the position of the key on a United States keyboard
+on macOS. Names are read from the settings file in any case.
 
-**MUST** treat the keypad's Enter as a key of its own on macOS. Windows cannot tell
-it from the main one, and binding Enter there takes both.
+**MUST NOT** let `Esc` be bound, because it cancels rebinding.
 
-**MUST** refuse all of these on macOS and say that they are not available.
+The function keys replace `F13` to `F24` in DCU-006 for macOS, which has no codes
+for the last four.
+
+**MUST** refuse any other key that reaches the application while rebinding, and
+say that it cannot be bound.
+
+**MUST** refuse a name the platform cannot bind when it comes from the settings
+file, and say that it is not available.
+
+Some keys on macOS cannot be refused:
+
+- Print Screen, Scroll Lock and Pause arrive as `F13`, `F14` and `F15`, and are
+  bound under those names.
+- Volume and media keys do not reach the application, so the prompt goes on
+  waiting.
+
+On Windows the two Enter keys cannot be told apart, and binding `Enter` takes
+both.
 
 **MUST** hold exactly the keys of the actions on offer, and release them all when
 hotkeys are disabled.
+
+**MUST** keep a key reserved for its action while the chosen camera does not offer
+that action. Otherwise changing camera could leave two actions on one key.
 
 ## DCU-031: rebinding in detail
 
 **MUST** cancel after 15 seconds without a press, leaving the binding as it was.
 
 **MUST NOT** pass the captured key on to the application in use.
+
+Modifiers on their own are ignored. A key pressed with one is bound without it.
 
 **MUST** try again to take a key when an action is rebound to the key it already
 has, and report failure if it is still unavailable.
@@ -120,7 +147,9 @@ macOS.
 | `closeUpZoom` | magnification | 0, or 1 to 16 | 0, the camera's highest |
 | `cameraZoom` | overrides for one camera | `normal`, `halfway`, `closeUp`, each 0 or 1 to 16 | none |
 
-In `cameraZoom`, 0 or a missing value means the general setting applies.
+In `cameraZoom`, 0 or a missing value means the general setting applies. Each entry
+is named by the camera's identity as it appears in `preferredCamera`. One written
+without a port also applies while an identical camera is connected.
 
 **MUST** replace an invalid field with its default, ignore an unknown one, and
 report both by name without repeating the content. Inside `cameraZoom` a bad value
@@ -173,6 +202,10 @@ platform.
 
 ## DCU-036: installing and removing
 
+**MUST** support macOS 14 or later on Apple silicon, and Windows 10 or later on
+64 bit Intel, AMD and ARM processors. Only macOS 27 has been used. The Windows
+versions are unconfirmed.
+
 **MUST** put these on the machine and nothing else, and remove all of them on
 uninstall:
 
@@ -184,8 +217,10 @@ uninstall:
 
 **MUST** let uninstalling keep the settings when asked.
 
-**MUST** let installing use a ready built copy, skip starting the application, and
-skip start at login.
+**MUST** let installing use a ready built copy and skip starting the application.
+
+**MUST** let installing leave start at login off. That also turns it off when an
+earlier installation had it on.
 
 **MUST** ask a running copy to quit before replacing it, and force it after
 5 seconds.

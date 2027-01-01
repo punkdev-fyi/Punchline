@@ -28,8 +28,9 @@ marked fixed.
 
 - **Rule:** DCU-037, the menu shows the true state.
 - **What happens:** after the application is switched off under Login Items in
-  System Settings, the menu still shows Start at Login as on.
-- **Cause:** the menu checks only that the launch agent exists.
+  System Settings, the menu still shows Start at Login as on. The status report
+  of the macOS install script says the same.
+- **Cause:** both check only that the launch agent exists.
 - **Likely fix:** not known. The system tool that shows the state needs
   administrator rights, which DCU-035 rules out.
 - **Covering test:** none yet.
@@ -44,6 +45,26 @@ marked fixed.
   the length Windows shows. Not seen on a Windows machine.
 - **Covering tests:** `TestStartupNoticeMentionsBothProblems`, and
   `TestNotificationTextLimitMatchesWindows` on Windows.
+
+### FAULT-4 to FAULT-15: found by a review against the specification (fixed)
+
+All fixed on 1 January 2027, each with the covering test named. None has been seen
+on a Windows machine.
+
+| Fault | Rule | What was wrong | Covering test |
+|---|---|---|---|
+| FAULT-4 | DCU-018 | a camera that refused commands was reopened without a pause | `TestRefusingCameraIsRetriedWithPauses` |
+| FAULT-5 | DCU-031 | rebinding to the same key reported success and took nothing | `TestRebindToTheSameKeyRegistersIt` |
+| FAULT-6 | DCU-032 | a failed save was only logged | `TestUnsavedSettingsAreReported` |
+| FAULT-7 | DCU-028 | the hover text cut off bindings and hid hotkey problems | `TestHoverTextIsNeverCutShort` |
+| FAULT-8 | DCU-030 | keypad Enter bound Return on macOS | `TestKeypadEnterIsItsOwnKey` |
+| FAULT-9 | DCU-032 | one bad setting reset others, and text after the settings was accepted | `TestCameraZoomKeepsTheValidValues`, `TestEqualKeysLeaveOtherBindingsAlone`, `TestTextAfterTheSettingsSetsTheFileAside` |
+| FAULT-10 | DCU-029 | a failed start showed nothing | `TestStartFailureSaysWhatHappened` |
+| FAULT-11 | DCU-029 | a Windows notice was lost when the tray icon was late | `TestNoticeWaitsForTheTray` |
+| FAULT-12 | DCU-027 | a MIDI input that failed to connect was listed as working | `TestMIDIInputNamesSayWhichFailed` |
+| FAULT-13 | DCU-003, DCU-017 | an identical camera made the chosen one drop, or took its place | `TestChosenCameraSurvivesItsTwin`, `TestTwinDoesNotTakeOver`, `TestTwinsAtStartNeedAChoice` |
+| FAULT-14 | DCU-018 | a quick replug on macOS left the next press failing | `TestQuickReplugReconnects` |
+| FAULT-15 | DCU-003 | an unsupported camera was not named | `TestUnsupportedCameraIsNamed` |
 
 ## Departures from the specification
 
@@ -60,7 +81,9 @@ marked fixed.
 
 - **Rule:** the same features on both platforms; DCU-021, DCU-022 and DCU-024 to
   DCU-027.
-- **Instead:** none of the three works on Windows.
+- **Instead:** none of the three works on Windows. Nor do the MIDI probe and the
+  camera probe's listing of controls, which DCU-038 limits to macOS for the camera
+  probe only.
 - **Why:** they were built and tested on a Mac. Nothing known prevents them on
   Windows.
 - **Options:** build them for Windows, or make them macOS features in the

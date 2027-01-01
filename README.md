@@ -131,8 +131,9 @@ the MIDI inputs it hears. In settings the binding reads e.g.
 Any single key without modifiers can be bound (F1–F24, letters, digits, numpad,
 navigation, punctuation, media keys). Binding an ordinary key takes it away from
 every other application while hotkeys are enabled; F13–F24 avoid that.
-On macOS the limit is F20 (the OS has no key codes for F21–F24), and Print
-Screen, Scroll Lock, Pause and media/volume keys can't be bound. Rebinding on
+On macOS the limit is F20 (the OS has no key codes for F21-F24). Print Screen,
+Scroll Lock and Pause arrive there as F13, F14 and F15, and media and volume keys
+can't be bound. Rebinding on
 macOS shows a small "press a key" panel. The Mac app needs no Input Monitoring,
 Accessibility or camera permission.
 
