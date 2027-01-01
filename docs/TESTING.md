@@ -6,8 +6,11 @@ CI (`.github/workflows/ci.yml`) runs on every push and pull request:
 
 | Job | Runs |
 |---|---|
-| test (macos-latest, windows-latest) | `go vet`, `go test -race ./...`, build both binaries, install-script syntax check (bash / PowerShell parser) |
-| lint (ubuntu) | gofmt, `go mod tidy` drift, shellcheck on the macOS script, Windows amd64/arm64 cross-builds with CGo off (as the install script builds) |
+| test (macos-latest, windows-latest) | `./build.sh race`: gofmt, `go mod tidy` drift, `go vet`, `go test -race ./...`, every binary, Windows amd64/arm64 cross-builds with CGo off (as the install script builds), install-script syntax (bash); then the PowerShell parser on the Windows script |
+| lint (ubuntu) | shellcheck on the macOS script |
+| hooks (ubuntu) | the git hooks' own tests, and every commit message since the rules began |
+
+The git hooks run `./build.sh`, without the race detector, before each commit and push.
 
 What the tests cover:
 

@@ -181,6 +181,22 @@ go run ./cmd/uvcprobe -device anker -sweep  # pick by name (or list number) when
 go run ./cmd/uvcprobe -controls             # macOS: every control each camera advertises, values read with GET only
 ```
 
+This runs every check, and needs a POSIX shell, which Git for Windows includes:
+
+```bash
+./build.sh
+```
+
+Turn the git hooks on once per clone:
+
+```bash
+git config core.hooksPath .githooks
+```
+
+They run `build.sh` before each commit and push. They also want commit messages
+written as `type(scope): summary` with a short body, refuse attribution lines,
+and push only `main` and tags.
+
 | Path | Holds |
 |---|---|
 | `cmd/punchline` | entry point, wiring only |

@@ -1,0 +1,3 @@
+# Text is stored and checked out with LF everywhere, because gofmt and sh both
+# refuse a Windows checkout's CRLF.
+* text=auto eol=lf

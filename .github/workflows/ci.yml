@@ -13,6 +13,22 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  hooks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # full history, for the commit message rules
+      - name: test the git hooks
+        run: sh .githooks/tests/test-hooks.sh
+      # A pull request is checked up to its own head, not the merge commit made for it.
+      - name: check commit messages
+        run: sh .githooks/check-history.sh "${PULL_REQUEST_HEAD:-HEAD}"
+        env:
+          PULL_REQUEST_HEAD: ${{ github.event.pull_request.head.sha }}
+
   test:
     name: test (${{ matrix.os }})
     strategy:
@@ -29,15 +45,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - name: vet
-        run: go vet ./...
-      - name: test (race)
-        run: go test -race -count=1 ./...
-      - name: build
-        run: go build ./cmd/...
-      - name: install script syntax (macOS)
-        if: runner.os == 'macOS'
-        run: bash -n scripts/macos/punchline.sh
+      # The same script the git hooks run.
+      - name: every check and build, with the race detector
+        shell: bash
+        run: ./build.sh race
       - name: install script syntax (Windows)
         if: runner.os == 'Windows'
         shell: pwsh
@@ -51,26 +62,5 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-      - name: gofmt
-        run: |
-          unformatted="$(gofmt -l .)"
-          if [ -n "$unformatted" ]; then
-            echo "Not gofmt-formatted:"; echo "$unformatted"; exit 1
-          fi
-      - name: go mod tidy
-        run: |
-          go mod tidy
-          git diff --exit-code go.mod go.sum
       - name: shellcheck
         run: shellcheck -S warning scripts/macos/punchline.sh
-      - name: cross-build Windows (amd64, arm64; no CGo, as the install script builds)
-        env:
-          GOOS: windows
-          CGO_ENABLED: "0"
-        run: |
-          GOARCH=amd64 go vet ./...
-          GOARCH=amd64 go build ./cmd/...
-          GOARCH=arm64 go build ./cmd/...
