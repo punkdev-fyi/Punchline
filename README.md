@@ -8,10 +8,12 @@ tray or the macOS menu bar.
 
 No companion software, no window, no network.
 
-![A cartoon person chats on a video call. The F14 key goes down and the picture jumps to a close-up of their deadpan face, which slowly raises an eyebrow. The F13 key goes down, the picture returns to normal and they carry on, smiling](docs/images/punchline-demo.gif)
+<p align="center">
+<img src="docs/images/punchline-demo.gif" alt="A cartoon person chats on a video call. The F14 key goes down and the picture jumps to a close-up of their deadpan face, which slowly raises an eyebrow. The F13 key goes down, the picture returns to normal and they carry on, smiling">
+</p>
 
-*A demonstration, drawn and not filmed: the person, the call and the keys are
-invented. The pink icon in the menu bar is Punchline's own.*
+<p align="center"><em>A demonstration, drawn and not filmed: the person, the call and the keys are
+invented. The pink icon in the menu bar is Punchline's own.</em></p>
 
 | Key | What it does |
 |---|---|
