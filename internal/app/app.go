@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -75,6 +76,8 @@ type Options struct {
 	// It doubles with each failure in a row, up to ten times this; 0 means a
 	// second.
 	RetryDelay time.Duration
+	// Unsupported names connected cameras that no adapter supports; optional.
+	Unsupported func() []string
 }
 
 // CameraEntry is a camera shown in the menu.
@@ -110,6 +113,8 @@ type Snapshot struct {
 	// Actions lists the selected camera's actions in menu order: Normal and
 	// Close-Up always, Halfway and Tracking when the camera's model has them.
 	Actions []ActionEntry
+	// Unsupported names connected cameras that are not supported.
+	Unsupported []string
 }
 
 // Core is the application core.
@@ -129,6 +134,9 @@ type Core struct {
 	rebindAction  hotkey.Action
 	hotkeyProblem string
 	saveProblem   string
+	unsupported   []string
+	// needsChoice: the chosen camera could be any of several identical ones.
+	needsChoice bool
 	// failures counts camera commands that failed in a row. Retries wait
 	// longer each time, and only the first is logged.
 	failures int
@@ -230,6 +238,7 @@ func (c *Core) Snapshot() Snapshot {
 		RebindAction:  c.rebindAction,
 		HotkeyProblem: c.hotkeyProblem,
 		SaveProblem:   c.saveProblem,
+		Unsupported:   c.unsupported,
 	}
 	pref := camera.DeviceID(c.set.PreferredCamera)
 	seen := false
@@ -244,7 +253,7 @@ func (c *Core) Snapshot() Snapshot {
 			info = camera.DeviceInfo{ID: pref, Name: "Saved camera"}
 		}
 		sn.Selected, sn.HasSelection = info, true
-		if !seen {
+		if !seen && !c.needsChoice {
 			sn.Cameras = append(sn.Cameras, CameraEntry{Info: info, Selected: true})
 		}
 	}
@@ -263,7 +272,7 @@ func (c *Core) Snapshot() Snapshot {
 // device, else from discovery, else zero (never seen).
 func (c *Core) selectedZoomLocked() camera.ZoomCapability {
 	pref := camera.DeviceID(c.set.PreferredCamera)
-	if c.conn != nil && c.conn.info.ID == pref {
+	if c.conn != nil && c.conn.id == pref {
 		return c.conn.cap
 	}
 	return c.known[pref].Zoom
@@ -455,13 +464,16 @@ func (c *Core) Target(a hotkey.Action) (float64, bool) {
 }
 
 func (c *Core) targetLocked(a hotkey.Action, conn *connection) float64 {
-	return c.targetFor(a, conn.info.ID, conn.cap)
+	return c.targetFor(a, conn.id, conn.cap)
 }
 
 // targetFor resolves an action's magnification for camera id: per-camera
 // override, else the global setting, else the camera's own level.
 func (c *Core) targetFor(a hotkey.Action, id camera.DeviceID, zc camera.ZoomCapability) float64 {
-	ov := c.set.CameraZoom[string(id)]
+	ov, overridden := c.set.CameraZoom[string(id)]
+	if !overridden { // written for the camera without naming its port
+		ov = c.set.CameraZoom[string(id.WithoutPort())]
+	}
 	maxMag := zc.MaxMagnification
 	var m float64
 	switch a {
@@ -654,6 +666,39 @@ func findInfo(list []camera.DeviceInfo, id camera.DeviceID) (camera.DeviceInfo, 
 	return camera.DeviceInfo{}, false
 }
 
+// chosenLocked finds the chosen camera among those connected. A camera with no
+// serial number changes ID when an identical one comes or goes, so the one in use
+// is followed by its attachment, and one alone again by the port it was chosen in.
+func (c *Core) chosenLocked(found []camera.DeviceInfo, chosen camera.DeviceID) (camera.DeviceInfo, bool) {
+	if c.conn != nil && c.conn.id == chosen && c.conn.info.Attachment != "" {
+		for _, d := range found {
+			if d.Adapter == c.conn.info.Adapter && d.Attachment == c.conn.info.Attachment {
+				return d, true
+			}
+		}
+	}
+	if d, connected := findInfo(found, chosen); connected {
+		return d, true
+	}
+	for _, d := range found {
+		if d.PortID != "" && d.PortID == chosen {
+			return d, true
+		}
+	}
+	return camera.DeviceInfo{}, false
+}
+
+// anyCouldBe reports whether the chosen camera, remembered without a port, could
+// be any of several identical ones.
+func anyCouldBe(found []camera.DeviceInfo, chosen camera.DeviceID) bool {
+	for _, d := range found {
+		if d.ID != chosen && d.PortID != "" && d.PortID.WithoutPort() == chosen {
+			return true
+		}
+	}
+	return false
+}
+
 // Rescan discovers cameras and reconciles the connection. It never switches
 // away from a chosen camera that is merely disconnected.
 func (c *Core) Rescan() {
@@ -673,8 +718,17 @@ func (c *Core) Rescan() {
 		found = append(found, infos...)
 	}
 	scanErr := errors.Join(scanErrs...)
+	var unsupported []string
+	if c.opts.Unsupported != nil {
+		unsupported = c.opts.Unsupported()
+	}
 
 	c.mu.Lock()
+	unsupportedChanged := !slices.Equal(unsupported, c.unsupported)
+	if unsupportedChanged && len(unsupported) > 0 {
+		c.log.Printf("cameras not supported: %q", unsupported)
+	}
+	c.unsupported = unsupported
 	if msg := fmt.Sprint(scanErr); scanErr != nil && msg != c.lastScanErr {
 		c.log.Printf("camera discovery: %v", scanErr)
 		c.lastScanErr = msg
@@ -694,10 +748,22 @@ func (c *Core) Rescan() {
 		save = &s
 		c.log.Printf("auto-selected only camera: %s (%s)", found[0].Name, pref)
 	}
-	target, haveTarget := findInfo(found, pref)
+	target, haveTarget := c.chosenLocked(found, pref)
+	c.needsChoice = !haveTarget && anyCouldBe(found, pref)
+	if haveTarget && target.ID != pref {
+		// The same camera, whose ID changed as an identical one came or went.
+		if c.conn != nil && c.conn.id == pref {
+			c.conn.id = target.ID
+		}
+		pref = target.ID
+		c.set.PreferredCamera = string(pref)
+		s := c.set.Clone()
+		save = &s
+		c.log.Printf("%s is now identified as %s", target.Name, pref)
+	}
 
 	var toClose *connection
-	if c.conn != nil && (!haveTarget || c.conn.info.ID != target.ID || c.conn.failed.Load()) {
+	if c.conn != nil && (!haveTarget || c.conn.id != target.ID || c.conn.info.Attachment != target.Attachment || c.conn.failed.Load()) {
 		toClose = c.conn
 		c.conn = nil
 	}
@@ -709,14 +775,14 @@ func (c *Core) Rescan() {
 		c.status, c.detail = StatusConnecting, ""
 	case scanErr != nil && len(found) == 0:
 		c.status, c.detail = StatusError, scanErr.Error()
-	case pref != "":
+	case pref != "" && !c.needsChoice:
 		c.status, c.detail = StatusWaiting, ""
 	case len(found) == 0:
 		c.status, c.detail = StatusNoCamera, ""
 	default:
 		c.status, c.detail = StatusSelectCamera, ""
 	}
-	changed := prevStatus != c.status
+	changed := prevStatus != c.status || unsupportedChanged
 	c.mu.Unlock()
 
 	if save != nil {
@@ -836,7 +902,8 @@ type request struct {
 // same kind (never queued), but one kind never cancels another.
 type connection struct {
 	core     *Core
-	info     camera.DeviceInfo
+	info     camera.DeviceInfo // as opened
+	id       camera.DeviceID   // as identified now; guarded by Core.mu
 	dev      camera.Device
 	cap      camera.ZoomCapability
 	mu       sync.Mutex
@@ -853,6 +920,7 @@ func newConnection(c *Core, dev camera.Device) *connection {
 	conn := &connection{
 		core:     c,
 		info:     dev.Info(),
+		id:       dev.Info().ID,
 		dev:      dev,
 		cap:      dev.Capability(),
 		features: map[hotkey.Action]*request{},

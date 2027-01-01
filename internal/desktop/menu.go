@@ -168,6 +168,9 @@ func CameraLine(sn app.Snapshot) string {
 		}
 		return "Camera: " + name + " (error: " + truncate(sn.Detail, 50) + ")"
 	case app.StatusNoCamera:
+		if len(sn.Unsupported) > 0 {
+			return "Camera: none supported (found " + truncate(strings.Join(sn.Unsupported, ", "), 60) + ")"
+		}
 		return "Camera: no supported camera connected"
 	case app.StatusSelectCamera:
 		return "Camera: choose one below"

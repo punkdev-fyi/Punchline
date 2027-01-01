@@ -3,11 +3,26 @@
 // raw device zoom values.
 package camera
 
-import "errors"
+import (
+	"errors"
+	"strings"
+)
 
 // DeviceID identifies a physical camera stably across reconnects where the
 // hardware allows (for USB, vendor:product:serial).
 type DeviceID string
+
+// WithoutPort is the ID the same camera has while it is the only one of its kind.
+func (id DeviceID) WithoutPort() DeviceID {
+	withoutPort, rest, named := strings.Cut(string(id), "@")
+	if !named {
+		return id
+	}
+	if _, cameraInterface, several := strings.Cut(rest, "#"); several {
+		withoutPort += "#" + cameraInterface
+	}
+	return DeviceID(withoutPort)
+}
 
 // DeviceInfo describes a discovered, supported camera.
 type DeviceInfo struct {
@@ -15,6 +30,13 @@ type DeviceInfo struct {
 	Name    string // friendly name for menus
 	Model   string // e.g. "Logitech StreamCam"
 	Adapter string // name of the adapter that found it
+	// PortID is the ID naming the port, for a camera with no serial number; ""
+	// for one that has it. ID leaves the port out while the camera is the only
+	// one of its kind.
+	PortID DeviceID
+	// Attachment changes when the camera is plugged in again, where the system
+	// tells. It marks one physical camera while its ID may change.
+	Attachment string
 	// Zoom is the model's zoom capability, known at discovery so the menu
 	// can show a camera's levels while it is disconnected. Description may
 	// be empty until the device is opened.

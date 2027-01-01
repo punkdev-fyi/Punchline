@@ -246,7 +246,7 @@ func (iokit) Enumerate() ([]Node, error) {
 			nodes = append(nodes, n)
 		}
 	}
-	portless(nodes)
+	SettleIdentities(nodes)
 	return nodes, nil
 }
 

@@ -24,6 +24,7 @@ type Backend struct {
 	WithoutVendorControls bool
 	sets                  []int32
 	writes                [][]byte
+	opened                []string
 }
 
 // SupportsVendorControls implements uvc.VendorControlBackend.
@@ -32,7 +33,9 @@ func (b *Backend) SupportsVendorControls() bool { return !b.WithoutVendorControl
 func (b *Backend) Enumerate() ([]uvc.Node, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	return append([]uvc.Node(nil), b.Nodes...), nil
+	nodes := append([]uvc.Node(nil), b.Nodes...)
+	uvc.SettleIdentities(nodes)
+	return nodes, nil
 }
 
 func (b *Backend) Open(path string) (uvc.Control, error) {
@@ -40,10 +43,25 @@ func (b *Backend) Open(path string) (uvc.Control, error) {
 	defer b.mu.Unlock()
 	for _, n := range b.Nodes {
 		if n.Path == path {
+			b.opened = append(b.opened, path)
 			return &control{b: b, cur: b.Range.Default}, nil
 		}
 	}
 	return nil, uvc.ErrNotFound
+}
+
+// SetNodes replaces the connected devices, as plugging and unplugging does.
+func (b *Backend) SetNodes(nodes ...uvc.Node) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.Nodes = nodes
+}
+
+// Opened returns the path of every device opened so far, in order.
+func (b *Backend) Opened() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return append([]string(nil), b.opened...)
 }
 
 // Sets returns the raw values written so far.

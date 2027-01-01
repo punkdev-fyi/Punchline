@@ -69,6 +69,7 @@ func main() {
 		Logger:       lg,
 		OnChange:     shell.Changed,
 		PollInterval: 10 * time.Second,
+		Unsupported:  unsupportedCameras,
 	})
 	if err := shell.Run(core, problems); err != nil {
 		lg.Printf("desktop: %v", err)

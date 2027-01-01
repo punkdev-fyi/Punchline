@@ -163,7 +163,7 @@ func (dshow) Enumerate() ([]Node, error) {
 			return false
 		})
 	})
-	portless(nodes)
+	SettleIdentities(nodes)
 	return nodes, err
 }
 

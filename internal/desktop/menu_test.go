@@ -218,3 +218,10 @@ func TestHoverTextIsNeverCutShort(t *testing.T) {
 		}
 	}
 }
+
+func TestCameraLineNamesUnsupportedCameras(t *testing.T) {
+	sn := app.Snapshot{Status: app.StatusNoCamera, Unsupported: []string{"Other Webcam"}}
+	if line := CameraLine(sn); line != "Camera: none supported (found Other Webcam)" {
+		t.Error(line)
+	}
+}

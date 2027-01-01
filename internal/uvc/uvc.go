@@ -21,6 +21,10 @@ type Node struct {
 	// "vvvv:pppp:SERIAL" when the device reports a serial number, otherwise
 	// "vvvv:pppp@<port-specific instance>".
 	StableID string
+	// PortID is the StableID naming the port, for a device with no serial
+	// number; "" for one that has it. StableID leaves the port out while the
+	// device is the only one of its kind.
+	PortID string
 }
 
 // USBID formats the vendor and product IDs as "vvvv:pppp".
@@ -112,11 +116,20 @@ func portless(nodes []Node) {
 		}
 	}
 	for i, n := range nodes {
-		if k, ok := key(n); ok && count[k] == 1 {
+		k, ok := key(n)
+		if !ok {
+			continue
+		}
+		nodes[i].PortID = n.StableID
+		if count[k] == 1 {
 			nodes[i].StableID = k
 		}
 	}
 }
+
+// SettleIdentities gives freshly enumerated nodes their final identities. Every
+// backend does this, the one for tests included.
+func SettleIdentities(nodes []Node) { portless(nodes) }
 
 // parseUSBIDs extracts vid_xxxx and pid_xxxx from a device path or instance
 // ID, case-insensitively.

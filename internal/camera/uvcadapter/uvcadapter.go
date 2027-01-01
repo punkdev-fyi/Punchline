@@ -111,7 +111,11 @@ func (a *Adapter) scan() ([]found, error) {
 		if count[m.Name] > 1 {
 			name = fmt.Sprintf("%s (%d)", m.Name, count[m.Name])
 		}
-		out = append(out, found{n, m, camera.DeviceInfo{ID: a.id(n), Name: name, Model: m.Name, Adapter: a.name, Zoom: a.capability(m)}})
+		info := camera.DeviceInfo{ID: a.id(n), Name: name, Model: m.Name, Adapter: a.name, Zoom: a.capability(m), Attachment: n.Path}
+		if n.PortID != "" {
+			info.PortID = camera.DeviceID(a.name + ":" + n.PortID)
+		}
+		out = append(out, found{n, m, info})
 	}
 	return out, nil
 }
@@ -313,3 +317,20 @@ func (d *device) readVendor(guid string, sel uint8, minLen int) (uint8, []byte, 
 }
 
 func (d *device) Close() error { return d.ctl.Close() }
+
+// Unsupported names the connected USB cameras that are none of the models.
+// A failed look names none: the adapters report the same failure.
+func Unsupported(backend uvc.Backend, models ...Model) []string {
+	nodes, err := backend.Enumerate()
+	if err != nil {
+		return nil
+	}
+	supported := New("", backend, models...)
+	var names []string
+	for _, node := range nodes {
+		if _, known := supported.match(node); !known && node.VendorID != 0 {
+			names = append(names, node.Name)
+		}
+	}
+	return names
+}

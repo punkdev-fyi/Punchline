@@ -44,6 +44,16 @@ lose it. The Link 2 Pro is one.
 **MUST** tell two identical cameras without serial numbers apart by port while
 both are connected.
 
+**MUST** keep using the chosen camera when an identical one is plugged in or
+unplugged, with its own zoom levels. When the chosen one is unplugged, the other
+does not take its place.
+
+**MUST** ask for a choice when identical cameras are both connected at the start
+and nothing says which was chosen.
+
+**MUST** name a connected USB camera that is not supported, in the log, and in the
+menu when no supported camera is connected.
+
 ## DCU-018: framing when a camera connects
 
 **MUST** set normal framing whenever the chosen camera connects or reconnects, so
@@ -52,7 +62,8 @@ the zoom always starts from a known state.
 **MUST** leave the zoom as it is when the application quits.
 
 **MUST** notice a camera being plugged in or unplugged within about a second, and
-check again every 10 seconds in case the system did not say.
+check again every 10 seconds in case the system did not say. A camera unplugged and
+plugged back in between two looks counts as reconnected, where the system shows it.
 
 **MUST** pause before trying again when a connected camera refuses a command: one
 second at first, doubling with each failure in a row up to 10 seconds. The fault
