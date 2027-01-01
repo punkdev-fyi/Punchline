@@ -62,15 +62,17 @@ PUNCHLINE_HW=1 go test -v -count=1 ./internal/camera/hwtest
 
 Opens every supported camera connected, sets each level it offers, reads it back, checks each command takes under 100 ms, and leaves it at 1x. It skips without the variable, so CI never needs a camera. Last run (macOS, Link 2 Pro, with the installed app holding the camera at the same time): all levels exact, 0.2 to 0.3 ms per command.
 
-## Hardware probe
+## Hardware probes
 
-Same commands on Windows and macOS.
+Same commands on Windows and macOS, except where marked.
 
 ```powershell
-go run ./cmd/uvcprobe                       # ranges, current value, open time
-go run ./cmd/uvcprobe -device anker -sweep    # watch the preview: note where the image visibly changes
-go run ./cmd/uvcprobe -device anker -cycle 6  # per-command latency
-go run ./cmd/uvcprobe -controls               # macOS: advertised controls (privacy, pan/tilt, exposure...) and their values; read-only
+go run ./cmd/uvcprobe                         # list cameras: raw zoom ranges, current value, open time
+go run ./cmd/uvcprobe -sweep                  # find the visibly distinct levels: watch the preview and note where it changes
+go run ./cmd/uvcprobe -cycle 6                # time absolute zoom commands
+go run ./cmd/uvcprobe -device anker -sweep    # pick by name (or list number) when several cameras have zoom
+go run ./cmd/uvcprobe -controls               # macOS: every control each camera advertises (privacy, pan/tilt, exposure...), values read with GET only
+go run ./cmd/midiprobe                        # macOS: list MIDI sources, print messages, summary on Ctrl+C
 ```
 
 Run the probe again while Teams or Discord shows the camera to confirm control

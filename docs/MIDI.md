@@ -3,6 +3,16 @@
 Status: **built on macOS** (phases 0 to 3); Windows backend (phase 4) to do. Goal: let a MIDI message trigger a zoom level
 as an alternative to a key, specifically the SMART Pads on a RØDECaster Pro II.
 
+## Using a pad
+
+On macOS, any zoom level can be bound to a MIDI pad or button instead
+of a key. Choose Rebind and press the pad: a CC that goes to 127, or a Note
+On, is captured; knobs and faders are ignored. A level bound to MIDI frees its
+key for other apps. Tested with RØDECaster Pro II SMART Pads set up as MIDI
+triggers; CoreMIDI is shared, so RØDE Central can stay open. The menu shows
+the MIDI inputs it hears. In settings the binding reads e.g.
+`"closeUpKey": "MIDI CC 1/32"`. Windows MIDI is planned.
+
 ## What the RØDECaster Pro II sends
 
 From RØDE's user guide ([Using the SMART Pads](https://rode.com/en/user-guides/rodecaster-pro-ii/using-the-smart-pads),

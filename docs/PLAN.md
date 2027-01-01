@@ -34,6 +34,35 @@ tested on hardware. Insta360 Link 2 Pro remains the second camera.
 | Device changes | `WM_DEVICECHANGE` (debounced) plus a 10 s fallback poll. |
 | Uninstall | Reverses every system change the app or script makes (listed in the script header). |
 
+## Packages
+
+| Path | Holds |
+|---|---|
+| `cmd/punchline` | entry point, wiring only |
+| `cmd/uvcprobe` | hardware diagnostic |
+| `cmd/midiprobe` | MIDI diagnostic (macOS for now) |
+| `cmd/mkicon` | writes the macOS app icon set from `internal/icon` (used by the install script) |
+| `docs/CONTROLS.md` | other camera controls (privacy via gimbal, gestures) probed on the Link 2 Pro |
+| `internal/midi` | MIDI input (macOS CoreMIDI via CGo) and message decoding; groundwork for MIDI triggers, see [MIDI.md](MIDI.md) |
+| `internal/app` | application core: selection, reconnection, zoom dispatch, hotkeys, rebinding |
+| `internal/camera` | the camera interface; `mock`, `uvcadapter`, `powerconf`, `streamcam`, `insta360` implement it |
+| `internal/uvc` | native UVC zoom access (Windows: DirectShow `IAMCameraControl`, pure Go; macOS: IOKit USB class requests via CGo) |
+| `internal/zoom` | magnification ↔ raw value mapping |
+| `internal/hotkey` | key names, actions, binding validation |
+| `internal/settings` | settings file: defaults, validation, atomic save |
+| `internal/desktop` | tray/menu bar, hotkey registration, key capture, startup; the only GUI/OS shell code (Windows: Win32 in pure Go; macOS: Cocoa + Carbon hot keys via CGo) |
+| `internal/icon` | tray icon drawn into a pixel buffer |
+| `internal/eventlog` | capped local log |
+| `internal/repocheck` | enforces package boundaries, no network imports, typography and naming |
+| `scripts/windows`, `scripts/macos` | install / startup / uninstall |
+
+Each camera model defines its own actions: a halfway level (`HalfwayMagnification`),
+AI tracking (`Tracking`) and gestures (`Gestures`, both vendor controls) are offered
+only where the model has them.
+
+All three cameras are zoomed through standard UVC. The Insta360 Link 2 Pro adds its
+vendor controls, without its SDK.
+
 ## Phases
 
 | Phase | Status |

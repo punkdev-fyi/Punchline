@@ -25,6 +25,8 @@ another repository. The icon's colours come from the shared
 - Function keys on macOS stop at `F20`.
 - The muted icon uses the theme's muted colours, `#67476d` and `#68436f`, and the
   hover text and menu say that it is muted and why.
+- The README is shorter. Every script option is in `docs/SETUP.md`, and the settings
+  file in `docs/SETTINGS.md`.
 - Names in the code say what they hold. Behaviour is unchanged.
 
 ### Fixed

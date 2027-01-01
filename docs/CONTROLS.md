@@ -5,6 +5,28 @@ Status: tracking and gestures are built (DCU-021 to DCU-023 in
 finding or an idea. Listed with
 `go run ./cmd/uvcprobe -controls` (macOS, read-only: GET requests only).
 
+## How the two switches work
+
+**Tracking On/Off** toggles the Insta360's AI tracking with one button. Each
+press reads the camera's actual mode first, so it stays right even when the
+firmware has changed mode by itself: if the touch circle is green (not
+tracking), a press turns it blue (tracking), and vice versa. Any other mode
+(whiteboard, desk view) counts as not tracking. A press while the camera is
+still switching (about a second after a change) is ignored. It writes the
+camera's vendor mode control (read-modify-write at the control's exact
+length), found by community reverse-engineering and confirmed on firmware
+v0.2.9.8, as recorded below. macOS only for now: the
+Windows backend can't send vendor requests yet.
+
+**Gestures On/Off** switches the Insta360's hand gestures (palm for AI
+tracking, L for zoom, V for whiteboard), so talking with your hands doesn't
+trigger them. If any gesture is on, a press switches them all off and
+remembers which were on; the next press switches those back on (all three
+the first time). The setting is stored in the camera, so it stays as you left
+it after a restart. Found by switching each gesture off in Insta360 Link
+Controller between read-only snapshots; Link Controller isn't needed
+afterwards.
+
 ## Insta360 Link 2 Pro (probed 2026-12-02, during a live call, no visible effect)
 
 | Control | Range | Default | Value when probed |
