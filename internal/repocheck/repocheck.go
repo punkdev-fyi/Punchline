@@ -5,6 +5,8 @@
 //     integration or camera adapters/backends.
 //   - Desktop integration never imports camera adapters or backends.
 //   - Nothing imports networking packages (no telemetry, no network).
+//
+// It also keeps the dashes the engineering datum forbids out of every text file.
 package repocheck
 
 import (

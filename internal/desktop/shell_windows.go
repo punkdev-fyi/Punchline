@@ -289,7 +289,7 @@ func (s *Shell) windowProc(hwnd, m, wp, lp uintptr) (ret uintptr) {
 	return r
 }
 
-// ---- tray ---------------------------------------------------------------
+// tray
 
 func (s *Shell) iconFor(st icon.Style) windows.Handle {
 	if h, ok := s.icons[st]; ok {
@@ -394,7 +394,7 @@ func styleFor(sn app.Snapshot) icon.Style {
 	return icon.Inactive
 }
 
-// ---- menu ---------------------------------------------------------------
+// menu
 
 func (s *Shell) showMenu(x, y int32) {
 	if s.core == nil {
@@ -472,7 +472,7 @@ func (s *Shell) run(c Command) {
 	s.updateTray()
 }
 
-// ---- rebind capture -----------------------------------------------------
+// rebind capture
 //
 // The shared rebinder (rebind.go) runs the flow. The native half is a
 // temporary low-level keyboard hook that captures the next key system-wide,

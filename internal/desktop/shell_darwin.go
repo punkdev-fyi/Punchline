@@ -250,7 +250,7 @@ func (s *Shell) release() {
 	}
 }
 
-// ---- main-thread plumbing -----------------------------------------------
+// main-thread plumbing
 
 func (s *Shell) onMain(f func(), wait bool) {
 	h := cgo.NewHandle(f)
@@ -322,7 +322,7 @@ func goUSBChanged() {
 	})
 }
 
-// ---- menu bar item ------------------------------------------------------
+// menu bar item
 
 func (s *Shell) snapshot() app.Snapshot {
 	if s.core == nil {
@@ -451,7 +451,7 @@ func (s *Shell) run(c Command) {
 	s.updateIcon()
 }
 
-// ---- rebind capture -----------------------------------------------------
+// rebind capture
 //
 // The shared rebinder (rebind.go) runs the flow; the native half is a
 // temporary panel that becomes key and swallows the next key down.
@@ -514,7 +514,7 @@ func (s *Shell) stopCapture() {
 	C.pl_capture_close()
 }
 
-// ---- hotkeys ------------------------------------------------------------
+// hotkeys
 
 // carbonHotkeys registers Carbon hot keys (main thread only).
 type carbonHotkeys struct{}
@@ -572,7 +572,7 @@ func ReportStartFailure(failure error) {
 	C.pl_alert(alertTitle, alertText)
 }
 
-// ---- MIDI ---------------------------------------------------------------
+// MIDI
 
 // startMIDI listens to every MIDI input (CoreMIDI is multi-client, so RØDE
 // Central or a DAW keeps working). Opened on the main thread so source

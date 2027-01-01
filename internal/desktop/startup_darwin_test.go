@@ -48,6 +48,6 @@ func TestScriptPlistMatchesApp(t *testing.T) {
 		`$(xml_escape "$EXE")`, "/Users/a&amp;b/Applications/Punchline.app/Contents/MacOS/punchline",
 	).Replace(body)
 	if want := string(launchAgentPlist(exe)); body != want {
-		t.Fatalf("script plist differs from app plist:\n--- script\n%s\n--- app\n%s", body, want)
+		t.Fatalf("script plist differs from app plist:\nscript:\n%s\napp:\n%s", body, want)
 	}
 }

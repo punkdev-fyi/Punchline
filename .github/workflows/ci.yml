@@ -49,6 +49,14 @@ jobs:
       - name: every check and build, with the race detector
         shell: bash
         run: ./build.sh race
+      # Short runs on every change, for everything that reads outside input. Go
+      # runs one fuzz target per command.
+      - name: fuzz the parsers
+        shell: bash
+        run: |
+          go test -run '^$' -fuzz '^FuzzDescriptorParsers$' -fuzztime 20s ./internal/uvc
+          go test -run '^$' -fuzz '^FuzzDecode$' -fuzztime 20s ./internal/midi
+          go test -run '^$' -fuzz '^FuzzLoad$' -fuzztime 20s ./internal/settings
       - name: install script syntax (Windows)
         if: runner.os == 'Windows'
         shell: pwsh

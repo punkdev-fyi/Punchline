@@ -85,7 +85,7 @@ func parseVideoControl(cfg []byte) []vcFunction {
 	return out
 }
 
-// ---- full control listing (diagnostics) ----------------------------------
+// full control listing (diagnostics)
 
 const (
 	vcProcessingUnit = 0x05

@@ -15,7 +15,7 @@ import (
 	"github.com/thescottbot/punchline/internal/settings"
 )
 
-// ---- fakes ----------------------------------------------------------------
+// fakes
 
 type uiEvent struct {
 	kind, title, text string
@@ -114,7 +114,7 @@ func newShellRig(t *testing.T) *shellRig {
 
 func (r *shellRig) binding(a hotkey.Action) hotkey.Key { return r.core.Snapshot().Bindings.Get(a) }
 
-// ---- rebinder -------------------------------------------------------------
+// rebinder
 
 func TestRebindSuccessRegistersThenPersists(t *testing.T) {
 	r := newShellRig(t)
@@ -246,7 +246,7 @@ func TestRebindStartWhileActiveAndAbort(t *testing.T) {
 	}
 }
 
-// ---- dispatch -------------------------------------------------------------
+// dispatch
 
 func TestDispatchPressesOrFeedsTheRebind(t *testing.T) {
 	r := newShellRig(t)
@@ -284,7 +284,7 @@ func waitFor(t *testing.T, ok func() bool) {
 	}
 }
 
-// ---- hotkey table ---------------------------------------------------------
+// hotkey table
 
 func TestTableReplacesOnlyAfterSuccess(t *testing.T) {
 	n := newFakeNative()

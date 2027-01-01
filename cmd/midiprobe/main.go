@@ -106,7 +106,7 @@ func main() {
 
 func printSources(ss []midi.Source) {
 	if len(ss) == 0 {
-		fmt.Println("  (none) — is the device connected, and is MIDI enabled on it?")
+		fmt.Println("  (none): is the device connected, and is MIDI enabled on it?")
 	}
 	for _, s := range ss {
 		fmt.Printf("  %-40s id %d\n", s.Name, s.ID)

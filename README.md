@@ -18,9 +18,9 @@ in [IMPLEMENTATION_DEVIATIONS.md](IMPLEMENTATION_DEVIATIONS.md).
 
 | Camera | USB ID | Integration | Actions |
 |---|---|---|---|
-| Anker PowerConf C200 | 291a:3369 | standard UVC | normal 1×, close-up 4× (raw 100–400; magnification to be confirmed) |
+| Anker PowerConf C200 | 291a:3369 | standard UVC | normal 1×, close-up 4× (raw 100 to 400; magnification to be confirmed) |
 | Logitech StreamCam | 046d:0893 | standard UVC | normal 1×, close-up 2× (not yet tested on hardware) |
-| Insta360 Link 2 Pro | 2e1a:4c06 | standard UVC + one vendor control (no SDK) | normal 1×, halfway 2×, close-up 4× (raw 100–400), **tracking on/off**, **gestures on/off** (macOS; confirmed on hardware) |
+| Insta360 Link 2 Pro | 2e1a:4c06 | standard UVC + one vendor control (no SDK) | normal 1×, halfway 2×, close-up 4× (raw 100 to 400), **tracking on/off**, **gestures on/off** (macOS; confirmed on hardware) |
 
 Each camera model defines its actions: a halfway level (`HalfwayMagnification`),
 AI tracking (`Tracking`) and gestures (`Gestures`, both vendor controls) are
@@ -128,9 +128,9 @@ the MIDI inputs it hears. In settings the binding reads e.g.
 `"closeUpKey": "MIDI CC 1/32"`. Windows MIDI is planned; see
 [docs/MIDI.md](docs/MIDI.md).
 
-Any single key without modifiers can be bound (F1–F24, letters, digits, numpad,
+Any single key without modifiers can be bound (F1 to F24, letters, digits, numpad,
 navigation, punctuation, media keys). Binding an ordinary key takes it away from
-every other application while hotkeys are enabled; F13–F24 avoid that.
+every other application while hotkeys are enabled; F13 to F24 avoid that.
 On macOS the limit is F20 (the OS has no key codes for F21-F24). Print Screen,
 Scroll Lock and Pause arrive there as F13, F14 and F15, and media and volume keys
 can't be bound. Rebinding on
@@ -160,7 +160,7 @@ something changes:
 }
 ```
 
-Zoom values are magnifications (1–16). `closeUpZoom: 0` means the camera's
+Zoom values are magnifications (1 to 16). `closeUpZoom: 0` means the camera's
 maximum; `halfwayZoom: 0` means the camera model's halfway level. Setting
 `halfwayZoom` doesn't add a halfway level to cameras that don't have one. An
 older file without `halfwayKey` gets F15, or the next free F-key if F15 is

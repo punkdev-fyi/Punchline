@@ -13,7 +13,7 @@ finding or an idea. Listed with
 | PanTilt (Relative) | advertised | | |
 | Roll (Absolute) | −100…+100 | 0 | 0 |
 | Roll (Relative) | advertised | | |
-| Zoom (Absolute) | 100…400 (1×–4×) | 100 | 100 |
+| Zoom (Absolute) | 100…400 (1× to 4×) | 100 | 100 |
 | Focus (Absolute) | 0…100 | 50 | 78 |
 | Focus, Auto | on/off | off (0) | on (1) |
 | Brightness | 0…100 | 50 | 50 |
@@ -128,10 +128,10 @@ selectors each answered GET_LEN). Points that matter:
 |---|---|---|---|---|
 | 9 / 2 | **61** bytes (vrwallace: 52) | get, set | `00 00 …` | mode = normal, not tracking. The size differs from vrwallace's firmware, so keep the rest of the struct untouched. |
 | 9 / 19 | 1 | get, set | `02` | framing = half body |
-| 9 / 14 | 1 | **set only** | — | consistent with "gimbal reset" (an action, not a state) |
+| 9 / 14 | 1 | **set only** | none | consistent with "gimbal reset" (an action, not a state) |
 | 9 / 3 | 234 | get, set | version and model strings | device info |
 
-Many other 1–2 byte get/set selectors on units 9, 10 and 11 are candidates
+Many other 1 to 2 byte get/set selectors on units 9, 10 and 11 are candidates
 for the gesture master switch and privacy. Diffing snapshots will tell
 which.
 
@@ -161,8 +161,8 @@ Camera on and tracking (circle **blue**), then one tap on the touch circle
 | **9 / 2, byte 0** | `01` | **`00`** | **mode: AI tracking → normal**, as reverse-engineered |
 | **11 / 2** | `01` | **`00`** | a tracking on/off flag. It was also `00` while parked, so it isn't privacy. |
 | 10 / 1, byte 4 | `01` | `03` | tracking or target state |
-| 9 / 2, bytes 38–45 and 56 | change | change | live values inside the mode struct (offsets, flags), so read-modify-write is essential |
-| 9 / 24–26 | change | change | gimbal position and state (the gimbal stops following) |
+| 9 / 2, bytes 38 to 45 and 56 | change | change | live values inside the mode struct (offsets, flags), so read-modify-write is essential |
+| 9 / 24 to 26 | change | change | gimbal position and state (the gimbal stops following) |
 
 So **blue = AI tracking (mode 1), green = normal (mode 0)**. A "tracking on"
 button (for when the circle has gone green) is: GET_CUR unit 9 / 2 (61

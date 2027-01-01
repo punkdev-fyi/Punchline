@@ -1,6 +1,6 @@
 # MIDI triggers: plan
 
-Status: **built on macOS** (phases 0–3); Windows backend (phase 4) to do. Goal: let a MIDI message trigger a zoom level
+Status: **built on macOS** (phases 0 to 3); Windows backend (phase 4) to do. Goal: let a MIDI message trigger a zoom level
 as an alternative to a key, specifically the SMART Pads on a RØDECaster Pro II.
 
 ## What the RØDECaster Pro II sends
@@ -10,8 +10,8 @@ From RØDE's user guide ([Using the SMART Pads](https://rode.com/en/user-guides/
 with the probe (phase 0)**:
 
 - A pad set up as a **MIDI trigger** sends, by default, a **Control Change on
-  channel 1**. Bank 1 pads are CC 0–7, bank 2 CC 8–15, and so on (8 banks give
-  CC 0–63), numbered down column 1 then column 2.
+  channel 1**. Bank 1 pads are CC 0 to 7, bank 2 CC 8 to 15, and so on (8 banks give
+  CC 0 to 63), numbered down column 1 then column 2.
 - A custom trigger can send **CC or Note**, with chosen number, channel and
   value. It can send On only, Off only, or both (On on press, Off on release).
 - On/Off values: probably 127 / 0. That comes from a third-party guide, not RØDE.
@@ -42,7 +42,7 @@ holds of about a second):
 - **Momentary:** exactly one press message when the pad goes down and one
   release when it comes up, even on a held pad. No repeats, no velocity,
   always 127 / 0. This confirms On = 127 and Off = 0.
-- The numbers fit RØDE's default layout for **bank 5** (CC 32–39, numbered
+- The numbers fit RØDE's default layout for **bank 5** (CC 32 to 39, numbered
   down column 1 then column 2: 32, 33 in the first column, 36 at the top of
   the second).
 - **Something else on the unit sent `B5 0F 04`, then `B5 0F 08`** (CC ch 6 #15)
@@ -52,7 +52,7 @@ holds of about a second):
   Note On); intermediate values (knobs, faders, encoders) are ignored. At run
   time a binding matches its exact channel and number and fires on the press
   (value > 0) only, so a stray control can't trigger it.
-- Fires about 0.1–0.2 s apart when tapped quickly; each press and release
+- Fires about 0.1 to 0.2 s apart when tapped quickly; each press and release
   arrives as its own message, so the "a newer press supersedes an unsent one"
   rule handles fast taps.
 
@@ -67,7 +67,7 @@ works for any other MIDI controller.
 - **Decided: each action is bound to a key *or* a MIDI trigger, whichever
   was set last** (user decision, 2026-11-09). Binding one replaces the other;
   extend later if needed.
-- A trigger is `{type: cc|note, channel 1–16, number 0–127}` plus an optional
+- A trigger is `{type: cc|note, channel 1 to 16, number 0 to 127}` plus an optional
   source port name. It fires on **CC with value > 0** or **Note On with
   velocity > 0**. Value 0 and Note Off are releases and are ignored, so
   "On and Off" pads work.

@@ -36,7 +36,7 @@ Coverage (`go test -coverpkg=./internal/... ./...`): 71% of internal code; the c
 PUNCHLINE_HW=1 go test -v -count=1 ./internal/camera/hwtest
 ```
 
-Opens every supported camera connected, sets each level it offers, reads it back, checks each command takes under 100 ms, and leaves it at 1x. It skips without the variable, so CI never needs a camera. Last run (macOS, Link 2 Pro, with the installed app holding the camera at the same time): all levels exact, 0.2–0.3 ms per command.
+Opens every supported camera connected, sets each level it offers, reads it back, checks each command takes under 100 ms, and leaves it at 1x. It skips without the variable, so CI never needs a camera. Last run (macOS, Link 2 Pro, with the installed app holding the camera at the same time): all levels exact, 0.2 to 0.3 ms per command.
 
 ## Hardware probe
 
