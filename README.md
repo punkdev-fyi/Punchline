@@ -198,3 +198,7 @@ go run ./cmd/uvcprobe -controls             # macOS: every control each camera a
 | `internal/eventlog` | capped local log |
 | `internal/repocheck` | enforces package boundaries and no network imports |
 | `scripts/windows`, `scripts/macos` | install / startup / uninstall |
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).
