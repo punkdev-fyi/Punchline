@@ -29,8 +29,9 @@ registered.
 that colour is never the only sign. The icon is read at the size of a menu bar, on
 light and dark backgrounds.
 
-The hover text holds the name, the camera and its state, and each action's
-binding, in 127 characters or fewer.
+**MUST** hold in the hover text the name, the camera and its state, any hotkey
+problem, and each action's binding. Windows shows at most 127 characters: bindings
+that do not fit are replaced as a whole by a pointer to the menu, never cut short.
 
 ## DCU-029: the menu
 

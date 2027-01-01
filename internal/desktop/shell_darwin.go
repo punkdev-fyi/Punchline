@@ -333,7 +333,7 @@ func styleFor(sn app.Snapshot) icon.Style {
 
 func (s *Shell) updateIcon() {
 	sn := s.snapshot()
-	st, tip := styleFor(sn), Tooltip(sn)
+	st, tip := styleFor(sn), hoverText(sn, 0) // macOS has no limit
 	if s.iconSet && st == s.lastStyle && tip == s.lastTip {
 		return
 	}

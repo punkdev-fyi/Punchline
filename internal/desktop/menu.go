@@ -175,18 +175,34 @@ func CameraLine(sn app.Snapshot) string {
 	return "Camera: searching…"
 }
 
-// Tooltip summarises state for the tray icon's hover text.
-func Tooltip(sn app.Snapshot) string {
-	keys := "Hotkeys disabled"
+// windowsHoverLimit is the longest hover text Windows shows for a tray icon.
+const windowsHoverLimit = 127
+
+// Tooltip is the hover text within what Windows shows.
+func Tooltip(sn app.Snapshot) string { return hoverText(sn, windowsHoverLimit) }
+
+// hoverText summarises state for the icon's hover text, within limit characters
+// when limit is above 0. Bindings that do not fit are left out as a whole, with a
+// pointer to the menu, because a list cut short reads as a complete one.
+func hoverText(sn app.Snapshot, limit int) string {
+	bindings := "Hotkeys disabled"
 	if sn.Enabled {
 		var parts []string
 		for _, l := range actionEntries(sn) {
 			name := map[hotkey.Action]string{hotkey.Normal: "normal", hotkey.Halfway: "halfway", hotkey.CloseUp: "close-up", hotkey.Tracking: "tracking", hotkey.Gestures: "gestures"}[l.Action]
 			parts = append(parts, fmt.Sprintf("%s %s", sn.Bindings.Get(l.Action), name))
 		}
-		keys = strings.Join(parts, " · ")
+		bindings = strings.Join(parts, " · ")
 	}
-	return truncate(product.DisplayName+"\n"+strings.TrimPrefix(CameraLine(sn), "Camera: ")+"\n"+keys, 127)
+	state := product.DisplayName + "\n" + strings.TrimPrefix(CameraLine(sn), "Camera: ") + "\n"
+	if sn.HotkeyProblem != "" {
+		state += "A hotkey could not be registered\n"
+	}
+	text := state + bindings
+	if limit > 0 && len([]rune(text)) > limit {
+		text = truncate(state+"Bindings: see the menu", limit)
+	}
+	return text
 }
 
 // Armed reports whether a press would zoom now (drives the icon style).

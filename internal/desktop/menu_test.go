@@ -197,3 +197,24 @@ func TestMenuBeforeCoreReportsLevels(t *testing.T) {
 		t.Error("magText")
 	}
 }
+
+// The hover text says in words what the icon shows, and never cuts a binding off
+// without saying so (DCU-028).
+func TestHoverTextIsNeverCutShort(t *testing.T) {
+	sn := base()
+	sn.Selected.Name = "Insta360 Link 2 Pro"
+	sn.Actions = []app.ActionEntry{{Action: hotkey.Normal}, {Action: hotkey.Halfway}, {Action: hotkey.CloseUp}, {Action: hotkey.Tracking}, {Action: hotkey.Gestures}}
+	sn.Bindings = sn.Bindings.With(hotkey.Normal, "MIDI CC 1/32").With(hotkey.Halfway, "MIDI CC 1/36").With(hotkey.CloseUp, "MIDI CC 1/33")
+	if full := hoverText(sn, 0); !strings.HasSuffix(full, "F16 tracking · F17 gestures") {
+		t.Errorf("without a limit:\n%s", full)
+	}
+	if limited := Tooltip(sn); len([]rune(limited)) > 127 || strings.Contains(limited, "…") || !strings.Contains(limited, "see the menu") {
+		t.Errorf("within 127:\n%s", limited)
+	}
+	sn.HotkeyProblem = "F16 is held by another application"
+	for _, text := range []string{hoverText(sn, 0), Tooltip(sn)} {
+		if !strings.Contains(text, "hotkey could not be registered") {
+			t.Errorf("hotkey problem missing:\n%s", text)
+		}
+	}
+}
