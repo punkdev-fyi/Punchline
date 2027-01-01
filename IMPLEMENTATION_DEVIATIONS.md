@@ -34,15 +34,16 @@ marked fixed.
   administrator rights, which DCU-035 rules out.
 - **Covering test:** none yet.
 
-### F3: a settings problem can go unmentioned on Windows
+### F3: a settings problem could go unmentioned on Windows (fixed)
 
 - **Rule:** DCU-029, the user is told when settings could not be read in full.
-- **What happens:** when a hotkey cannot be registered at the same start, only the
-  hotkey problem is shown. The settings problem is in the log.
-- **Cause:** the two notifications are alternatives in the start-up code.
-- **Evidence:** read from the source. Not seen on a Windows machine.
-- **Likely fix:** show both.
-- **Covering test:** none yet.
+- **What happened:** when a hotkey could not be registered at the same start, only
+  the hotkey problem was shown. The settings problem was in the log.
+- **Cause:** the two notifications were alternatives in the start-up code.
+- **Fixed:** 1 January 2027. One notification names both, each shortened to fit
+  the length Windows shows. Not seen on a Windows machine.
+- **Covering tests:** `TestStartupNoticeMentionsBothProblems`, and
+  `TestNotificationTextLimitMatchesWindows` on Windows.
 
 ## Departures from the specification
 

@@ -137,10 +137,8 @@ func (s *Shell) Run(core *app.Core, notices []string) error {
 	s.core = core
 	s.rb = &rebinder{core: core, ui: hookUI{s}, log: s.log}
 	s.addTray()
-	if err := core.Start(); err != nil {
-		s.notify("Hotkey problem", err.Error(), true)
-	} else if len(notices) > 0 {
-		s.notify("Settings", strings.Join(notices, "\n"), true)
+	if title, text := startupNotice(core.Start(), notices); title != "" {
+		s.notify(title, text, true)
 	}
 	s.log.Printf("running; exe %s", s.exe)
 	var m msg
