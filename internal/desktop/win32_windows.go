@@ -135,26 +135,26 @@ type wndClassEx struct {
 	IconSm     windows.Handle
 }
 
-type point struct{ X, Y int32 }
+type point struct{ Horizontal, Vertical int32 }
 
-type msg struct {
-	Hwnd    windows.HWND
+type windowMessage struct {
+	Window  windows.HWND
 	Message uint32
 	WParam  uintptr
 	LParam  uintptr
 	Time    uint32
-	Pt      point
+	Point   point
 	Private uint32
 }
 
 type notifyIconData struct {
 	CbSize          uint32
-	Wnd             windows.HWND
+	Window          windows.HWND
 	ID              uint32
 	Flags           uint32
 	CallbackMessage uint32
 	Icon            windows.Handle
-	Tip             [128]uint16
+	HoverText       [128]uint16
 	State           uint32
 	StateMask       uint32
 	Info            [256]uint16
@@ -200,60 +200,60 @@ type iconInfo struct {
 	HbmColor windows.Handle
 }
 
-func utf16Ptr(s string) *uint16 {
-	p, err := windows.UTF16PtrFromString(s)
+func utf16Pointer(text string) *uint16 {
+	encoded, err := windows.UTF16PtrFromString(text)
 	if err != nil {
-		p, _ = windows.UTF16PtrFromString("?")
+		encoded, _ = windows.UTF16PtrFromString("?")
 	}
-	return p
+	return encoded
 }
 
-// copyUTF16 copies s into a fixed buffer, truncating and NUL-terminating.
-func copyUTF16(dst []uint16, s string) {
-	u, _ := windows.UTF16FromString(s)
-	if len(u) > len(dst) {
-		u = u[:len(dst)]
-		u[len(u)-1] = 0
+// copyUTF16 copies text into a fixed buffer, truncating and NUL-terminating.
+func copyUTF16(destination []uint16, text string) {
+	encoded, _ := windows.UTF16FromString(text)
+	if len(encoded) > len(destination) {
+		encoded = encoded[:len(destination)]
+		encoded[len(encoded)-1] = 0
 	}
-	copy(dst, u)
+	copy(destination, encoded)
 }
 
-func postMessage(h windows.HWND, m uint32, w, l uintptr) {
-	procPostMessageW.Call(uintptr(h), uintptr(m), w, l)
+func postMessage(window windows.HWND, message uint32, word, long uintptr) {
+	procPostMessageW.Call(uintptr(window), uintptr(message), word, long)
 }
 
-func loword(v uintptr) uint16 { return uint16(v & 0xFFFF) }
-func hiword(v uintptr) uint16 { return uint16((v >> 16) & 0xFFFF) }
+func loword(value uintptr) uint16 { return uint16(value & 0xFFFF) }
+func hiword(value uintptr) uint16 { return uint16((value >> 16) & 0xFFFF) }
 
 // hookStruct reads the KBDLLHOOKSTRUCT a low-level keyboard hook receives.
-func hookStruct(lparam uintptr) *kbdllHookStruct {
-	return *(**kbdllHookStruct)(unsafe.Pointer(&lparam))
+func hookStruct(longParameter uintptr) *kbdllHookStruct {
+	return *(**kbdllHookStruct)(unsafe.Pointer(&longParameter))
 }
 
 // createIcon builds an HICON from top-down BGRA pixels with straight alpha.
-func createIcon(size int, px []byte) (windows.Handle, error) {
-	bi := bitmapInfo{Header: bitmapInfoHeader{
+func createIcon(size int, pixels []byte) (windows.Handle, error) {
+	header := bitmapInfo{Header: bitmapInfoHeader{
 		Size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), Width: int32(size), Height: -int32(size),
 		Planes: 1, BitCount: 32,
 	}}
-	hdc, _, _ := procGetDC.Call(0)
+	screen, _, _ := procGetDC.Call(0)
 	var bits unsafe.Pointer
-	hbm, _, err := procCreateDIBSection.Call(hdc, uintptr(unsafe.Pointer(&bi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
-	procReleaseDC.Call(0, hdc)
-	if hbm == 0 || bits == nil {
+	colourBitmap, _, err := procCreateDIBSection.Call(screen, uintptr(unsafe.Pointer(&header)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	procReleaseDC.Call(0, screen)
+	if colourBitmap == 0 || bits == nil {
 		return 0, err
 	}
-	defer procDeleteObject.Call(hbm)
-	copy(unsafe.Slice((*byte)(bits), len(px)), px)
+	defer procDeleteObject.Call(colourBitmap)
+	copy(unsafe.Slice((*byte)(bits), len(pixels)), pixels)
 	mask, _, err := procCreateBitmap.Call(uintptr(size), uintptr(size), 1, 1, 0)
 	if mask == 0 {
 		return 0, err
 	}
 	defer procDeleteObject.Call(mask)
-	ii := iconInfo{FIcon: 1, HbmMask: windows.Handle(mask), HbmColor: windows.Handle(hbm)}
-	h, _, err := procCreateIconIndirect.Call(uintptr(unsafe.Pointer(&ii)))
-	if h == 0 {
+	description := iconInfo{FIcon: 1, HbmMask: windows.Handle(mask), HbmColor: windows.Handle(colourBitmap)}
+	handleValue, _, err := procCreateIconIndirect.Call(uintptr(unsafe.Pointer(&description)))
+	if handleValue == 0 {
 		return 0, err
 	}
-	return windows.Handle(h), nil
+	return windows.Handle(handleValue), nil
 }

@@ -21,30 +21,30 @@ static UInt32 umpWords(UInt32 type) {
 
 int pl_midi_open(void) {
 	if (gClient) return 0;
-	OSStatus st = MIDIClientCreateWithBlock(CFSTR("Punchline"), &gClient, ^(const MIDINotification *n) {
-		if (n->messageID == kMIDIMsgSetupChanged) goMIDISetupChanged();
+	OSStatus status = MIDIClientCreateWithBlock(CFSTR("Punchline"), &gClient, ^(const MIDINotification *notification) {
+		if (notification->messageID == kMIDIMsgSetupChanged) goMIDISetupChanged();
 	});
-	if (st != noErr) return st;
-	st = MIDIInputPortCreateWithProtocol(gClient, CFSTR("Punchline In"), kMIDIProtocol_1_0, &gPort,
-		^(const MIDIEventList *list, void *ref) {
-			uint32_t src = (uint32_t)(uintptr_t)ref;
-			const MIDIEventPacket *p = &list->packet[0];
+	if (status != noErr) return status;
+	status = MIDIInputPortCreateWithProtocol(gClient, CFSTR("Punchline In"), kMIDIProtocol_1_0, &gPort,
+		^(const MIDIEventList *list, void *reference) {
+			uint32_t source = (uint32_t)(uintptr_t)reference;
+			const MIDIEventPacket *packet = &list->packet[0];
 			for (UInt32 i = 0; i < list->numPackets; i++) {
-				for (UInt32 w = 0; w < p->wordCount;) {
-					UInt32 word = p->words[w];
+				for (UInt32 wordIndex = 0; wordIndex < packet->wordCount;) {
+					UInt32 word = packet->words[wordIndex];
 					UInt32 type = word >> 28;
 					if (type == 0x1 || type == 0x2)
-						goMIDIEvent(src, (uint8_t)(word >> 16), (uint8_t)(word >> 8), (uint8_t)word);
-					w += umpWords(type);
+						goMIDIEvent(source, (uint8_t)(word >> 16), (uint8_t)(word >> 8), (uint8_t)word);
+					wordIndex += umpWords(type);
 				}
-				p = MIDIEventPacketNext(p);
+				packet = MIDIEventPacketNext(packet);
 			}
 		});
-	if (st != noErr) {
+	if (status != noErr) {
 		MIDIClientDispose(gClient);
 		gClient = 0;
 	}
-	return st;
+	return status;
 }
 
 void pl_midi_close(void) {
@@ -58,25 +58,25 @@ int pl_midi_source_count(void) {
 	return (int)MIDIGetNumberOfSources();
 }
 
-int pl_midi_source(int i, int32_t *uid, char *name, int n) {
-	MIDIEndpointRef e = MIDIGetSource((ItemCount)i);
-	if (!e) return -1;
-	SInt32 u = 0;
-	MIDIObjectGetIntegerProperty(e, kMIDIPropertyUniqueID, &u);
-	*uid = u;
+int pl_midi_source(int index, int32_t *uniqueID, char *name, int nameSize) {
+	MIDIEndpointRef endpoint = MIDIGetSource((ItemCount)index);
+	if (!endpoint) return -1;
+	SInt32 value = 0;
+	MIDIObjectGetIntegerProperty(endpoint, kMIDIPropertyUniqueID, &value);
+	*uniqueID = value;
 	name[0] = 0;
-	CFStringRef s = NULL;
-	if (MIDIObjectGetStringProperty(e, kMIDIPropertyDisplayName, &s) == noErr && s) {
-		CFStringGetCString(s, name, n, kCFStringEncodingUTF8);
-		CFRelease(s);
+	CFStringRef displayName = NULL;
+	if (MIDIObjectGetStringProperty(endpoint, kMIDIPropertyDisplayName, &displayName) == noErr && displayName) {
+		CFStringGetCString(displayName, name, nameSize, kCFStringEncodingUTF8);
+		CFRelease(displayName);
 	}
 	return 0;
 }
 
-int pl_midi_connect(int i, int32_t uid) {
-	MIDIEndpointRef e = MIDIGetSource((ItemCount)i);
-	if (!e) return kMIDIObjectNotFound;
-	return MIDIPortConnectSource(gPort, e, (void *)(uintptr_t)(uint32_t)uid);
+int pl_midi_connect(int index, int32_t uniqueID) {
+	MIDIEndpointRef endpoint = MIDIGetSource((ItemCount)index);
+	if (!endpoint) return kMIDIObjectNotFound;
+	return MIDIPortConnectSource(gPort, endpoint, (void *)(uintptr_t)(uint32_t)uniqueID);
 }
 
 void pl_midi_run(void) {

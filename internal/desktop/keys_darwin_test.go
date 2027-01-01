@@ -9,26 +9,26 @@ import (
 )
 
 func TestEverySupportedKeyIsMappedOrExcluded(t *testing.T) {
-	for _, k := range hotkey.Supported() {
-		_, mapped := codeByKey[k]
-		if mapped == unsupportedOnMac[k] {
-			t.Errorf("%s: mapped=%v excluded=%v", k, mapped, unsupportedOnMac[k])
+	for _, key := range hotkey.Supported() {
+		_, mapped := codeByKey[key]
+		if mapped == unsupportedOnMac[key] {
+			t.Errorf("%s: mapped=%v excluded=%v", key, mapped, unsupportedOnMac[key])
 		}
 	}
-	for k := range codeByKey {
-		if !hotkey.IsSupported(k) {
-			t.Errorf("%s mapped but not a supported key", k)
+	for key := range codeByKey {
+		if !hotkey.IsSupported(key) {
+			t.Errorf("%s mapped but not a supported key", key)
 		}
 	}
 	if codeByKey["F13"] != 0x69 || codeByKey["F14"] != 0x6B {
 		t.Error("F13/F14 codes")
 	}
 	seen := map[uint16]hotkey.Key{}
-	for k, c := range codeByKey {
-		if o, dup := seen[c]; dup {
-			t.Errorf("code 0x%02X used by %s and %s", c, k, o)
+	for key, code := range codeByKey {
+		if other, taken := seen[code]; taken {
+			t.Errorf("code 0x%02X used by %s and %s", code, key, other)
 		}
-		seen[c] = k
+		seen[code] = key
 	}
 }
 

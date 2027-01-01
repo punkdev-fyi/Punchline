@@ -26,9 +26,9 @@ const (
 	zoomAbsoluteLength = 2    // wObjectiveFocalLength, unsigned 16-bit
 )
 
-// vcFunction is one Video Control interface found in a configuration
+// videoFunction is one Video Control interface found in a configuration
 // descriptor.
-type vcFunction struct {
+type videoFunction struct {
 	Interface  uint8 // bInterfaceNumber of the Video Control interface
 	HasCamera  bool  // a camera input terminal was found
 	TerminalID uint8 // its bTerminalID
@@ -38,51 +38,51 @@ type vcFunction struct {
 // parseVideoControl lists the Video Control interfaces in a full
 // configuration descriptor (as returned by GET_DESCRIPTOR(CONFIGURATION)),
 // with each one's first camera terminal. Malformed trailing data is ignored.
-func parseVideoControl(cfg []byte) []vcFunction {
-	var out []vcFunction
-	inVC := false
-	for i := 0; i+2 <= len(cfg); {
-		l := int(cfg[i])
-		if l < 2 || i+l > len(cfg) {
+func parseVideoControl(descriptor []byte) []videoFunction {
+	var functions []videoFunction
+	inVideoControl := false
+	for i := 0; i+2 <= len(descriptor); {
+		length := int(descriptor[i])
+		if length < 2 || i+length > len(descriptor) {
 			break
 		}
-		d := cfg[i : i+l]
-		i += l
-		switch d[1] {
+		section := descriptor[i : i+length]
+		i += length
+		switch section[1] {
 		case usbDescInterface:
-			if l < 9 {
-				inVC = false
+			if length < 9 {
+				inVideoControl = false
 				continue
 			}
 			// Only alternate setting 0 carries the class-specific VC header.
-			inVC = d[5] == usbClassVideo && d[6] == usbSubclassVC && d[3] == 0
-			if inVC {
-				out = append(out, vcFunction{Interface: d[2]})
+			inVideoControl = section[5] == usbClassVideo && section[6] == usbSubclassVC && section[3] == 0
+			if inVideoControl {
+				functions = append(functions, videoFunction{Interface: section[2]})
 			}
 		case csInterface:
-			if !inVC || l < 8 || d[2] != vcInputTerminal {
+			if !inVideoControl || length < 8 || section[2] != vcInputTerminal {
 				continue
 			}
-			if uint16(d[4])|uint16(d[5])<<8 != ittCamera {
+			if uint16(section[4])|uint16(section[5])<<8 != ittCamera {
 				continue
 			}
-			f := &out[len(out)-1]
-			if f.HasCamera {
+			function := &functions[len(functions)-1]
+			if function.HasCamera {
 				continue
 			}
-			f.HasCamera, f.TerminalID = true, d[3]
-			if l >= 15 {
-				end := 15 + int(d[14])
-				if end > l {
-					end = l
+			function.HasCamera, function.TerminalID = true, section[3]
+			if length >= 15 {
+				end := 15 + int(section[14])
+				if end > length {
+					end = length
 				}
-				ctrls := d[15:end]
-				byteIdx, bit := ctZoomAbsoluteBit/8, ctZoomAbsoluteBit%8
-				f.Zoom = len(ctrls) > byteIdx && ctrls[byteIdx]&(1<<bit) != 0
+				controlBits := section[15:end]
+				byteIndex, bitIndex := ctZoomAbsoluteBit/8, ctZoomAbsoluteBit%8
+				function.Zoom = len(controlBits) > byteIndex && controlBits[byteIndex]&(1<<bitIndex) != 0
 			}
 		}
 	}
-	return out
+	return functions
 }
 
 // full control listing (diagnostics)
@@ -131,97 +131,97 @@ type Extension struct {
 
 // Has reports whether the named control is advertised by the camera
 // terminal or processing unit.
-func (c Controls) Has(name string) bool {
-	for _, n := range c.Camera {
-		if n == name {
+func (controls Controls) Has(name string) bool {
+	for _, candidate := range controls.Camera {
+		if candidate == name {
 			return true
 		}
 	}
-	for _, n := range c.Processing {
-		if n == name {
+	for _, candidate := range controls.Processing {
+		if candidate == name {
 			return true
 		}
 	}
 	return false
 }
 
-func bitmap(b []byte) uint64 {
-	var v uint64
-	for i := 0; i < len(b) && i < 8; i++ {
-		v |= uint64(b[i]) << (8 * i)
+func bitmap(content []byte) uint64 {
+	var value uint64
+	for i := 0; i < len(content) && i < 8; i++ {
+		value |= uint64(content[i]) << (8 * i)
 	}
-	return v
+	return value
 }
 
 func names(bits uint64, table []string) []string {
-	var out []string
+	var listed []string
 	for i := 0; i < 64; i++ {
 		if bits&(1<<i) == 0 {
 			continue
 		}
 		if i < len(table) && table[i] != "" {
-			out = append(out, table[i])
+			listed = append(listed, table[i])
 		} else {
-			out = append(out, fmt.Sprintf("reserved bit %d", i))
+			listed = append(listed, fmt.Sprintf("reserved bit %d", i))
 		}
 	}
-	return out
+	return listed
 }
 
-// guid formats a USB GUID (first three fields little-endian).
-func guid(b []byte) string {
+// formatGUID formats a USB GUID (first three fields little-endian).
+func formatGUID(content []byte) string {
 	return fmt.Sprintf("%02x%02x%02x%02x-%02x%02x-%02x%02x-%02x%02x-%02x%02x%02x%02x%02x%02x",
-		b[3], b[2], b[1], b[0], b[5], b[4], b[7], b[6], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15])
+		content[3], content[2], content[1], content[0], content[5], content[4], content[7], content[6], content[8], content[9], content[10], content[11], content[12], content[13], content[14], content[15])
 }
 
 // parseControls lists every control each Video Control interface in a
 // configuration descriptor advertises. Malformed data is skipped.
-func parseControls(cfg []byte) []Controls {
-	var out []Controls
-	inVC := false
-	for i := 0; i+2 <= len(cfg); {
-		l := int(cfg[i])
-		if l < 2 || i+l > len(cfg) {
+func parseControls(descriptor []byte) []Controls {
+	var interfaces []Controls
+	inVideoControl := false
+	for i := 0; i+2 <= len(descriptor); {
+		length := int(descriptor[i])
+		if length < 2 || i+length > len(descriptor) {
 			break
 		}
-		d := cfg[i : i+l]
-		i += l
-		if d[1] == usbDescInterface {
-			inVC = l >= 9 && d[5] == usbClassVideo && d[6] == usbSubclassVC && d[3] == 0
-			if inVC {
-				out = append(out, Controls{Interface: d[2]})
+		section := descriptor[i : i+length]
+		i += length
+		if section[1] == usbDescInterface {
+			inVideoControl = length >= 9 && section[5] == usbClassVideo && section[6] == usbSubclassVC && section[3] == 0
+			if inVideoControl {
+				interfaces = append(interfaces, Controls{Interface: section[2]})
 			}
 			continue
 		}
-		if !inVC || d[1] != csInterface || l < 4 {
+		if !inVideoControl || section[1] != csInterface || length < 4 {
 			continue
 		}
-		c := &out[len(out)-1]
-		switch d[2] {
+		advertised := &interfaces[len(interfaces)-1]
+		switch section[2] {
 		case vcInputTerminal:
-			if l >= 15 && uint16(d[4])|uint16(d[5])<<8 == ittCamera && c.CameraTerminal == 0 {
-				c.CameraTerminal = d[3]
-				end := min(15+int(d[14]), l)
-				c.Camera = names(bitmap(d[15:end]), cameraControlNames)
+			if length >= 15 && uint16(section[4])|uint16(section[5])<<8 == ittCamera && advertised.CameraTerminal == 0 {
+				advertised.CameraTerminal = section[3]
+				end := min(15+int(section[14]), length)
+				advertised.Camera = names(bitmap(section[15:end]), cameraControlNames)
 			}
 		case vcProcessingUnit:
-			if l >= 8 && c.ProcessingUnit == 0 {
-				c.ProcessingUnit = d[3]
-				end := min(8+int(d[7]), l)
-				c.Processing = names(bitmap(d[8:end]), processingControlNames)
+			if length >= 8 && advertised.ProcessingUnit == 0 {
+				advertised.ProcessingUnit = section[3]
+				end := min(8+int(section[7]), length)
+				advertised.Processing = names(bitmap(section[8:end]), processingControlNames)
 			}
 		case vcExtensionUnit:
-			if l < 22 {
+			if length < 22 {
 				continue
 			}
-			p := int(d[21])
-			e := Extension{Unit: d[3], GUID: guid(d[4:20]), Controls: int(d[20])}
-			if cs := 22 + p; cs < l {
-				end := min(cs+1+int(d[cs]), l)
-				e.Bitmap = bitmap(d[cs+1 : end])
+			inputPins := int(section[21])
+			extension := Extension{Unit: section[3], GUID: formatGUID(section[4:20]), Controls: int(section[20])}
+			if sizeOffset := 22 + inputPins; sizeOffset < length {
+				end := min(sizeOffset+1+int(section[sizeOffset]), length)
+				extension.Bitmap = bitmap(section[sizeOffset+1 : end])
 			}
-			c.Extensions = append(c.Extensions, e)
+			advertised.Extensions = append(advertised.Extensions, extension)
 		}
 	}
-	return out
+	return interfaces
 }

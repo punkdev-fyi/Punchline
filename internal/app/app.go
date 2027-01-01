@@ -32,9 +32,9 @@ import (
 type Registrar interface {
 	// Register binds key to action, replacing any existing registration for
 	// action. On error the previous registration must remain in effect.
-	Register(a hotkey.Action, k hotkey.Key) error
+	Register(action hotkey.Action, key hotkey.Key) error
 	// Unregister removes action's registration, if any.
-	Unregister(a hotkey.Action)
+	Unregister(action hotkey.Action)
 }
 
 // Store persists settings.
@@ -55,8 +55,8 @@ const (
 	StatusError
 )
 
-func (s Status) String() string {
-	return [...]string{"Searching", "No supported camera", "Select a camera", "Disconnected", "Connecting", "Connected", "Error"}[s]
+func (status Status) String() string {
+	return [...]string{"Searching", "No supported camera", "Select a camera", "Disconnected", "Connecting", "Connected", "Error"}[status]
 }
 
 // Options configures a Core.
@@ -119,14 +119,14 @@ type Snapshot struct {
 
 // Core is the application core.
 type Core struct {
-	opts Options
-	log  *log.Logger
+	options Options
+	log     *log.Logger
 
-	mu            sync.Mutex
-	set           settings.Settings
+	mutex         sync.Mutex
+	settings      settings.Settings
 	known         map[camera.DeviceID]camera.DeviceInfo
 	present       []camera.DeviceInfo
-	conn          *connection
+	connected     *connection
 	status        Status
 	detail        string
 	lastScanErr   string
@@ -141,163 +141,163 @@ type Core struct {
 	// longer each time, and only the first is logged.
 	failures int
 
-	// regMu guards registered and lastSync. Held across Registrar calls,
+	// registrationMutex guards registered and lastSync. Held across Registrar calls,
 	// which all happen on the shell's UI thread.
-	regMu      sync.Mutex
-	registered map[hotkey.Action]hotkey.Key
-	lastSync   string
+	registrationMutex sync.Mutex
+	registered        map[hotkey.Action]hotkey.Key
+	lastSync          string
 
-	scanMu   sync.Mutex
-	rescanCh chan struct{}
-	stop     chan struct{}
-	done     chan struct{}
-	started  bool
-	stopOnce sync.Once
+	scanMutex       sync.Mutex
+	rescanRequested chan struct{}
+	stop            chan struct{}
+	done            chan struct{}
+	started         bool
+	stopOnce        sync.Once
 }
 
 // New returns a Core. Call Start to begin.
-func New(o Options) *Core {
-	lg := o.Logger
-	if lg == nil {
-		lg = log.New(io.Discard, "", 0)
+func New(options Options) *Core {
+	logger := options.Logger
+	if logger == nil {
+		logger = log.New(io.Discard, "", 0)
 	}
-	s := o.Settings.Clone()
-	if s.Bindings().Validate() != nil {
-		s = s.WithBindings(hotkey.DefaultBindings())
+	updated := options.Settings.Clone()
+	if updated.Bindings().Validate() != nil {
+		updated = updated.WithBindings(hotkey.DefaultBindings())
 	}
 	return &Core{
-		opts:       o,
-		log:        lg,
-		set:        s,
-		registered: map[hotkey.Action]hotkey.Key{},
-		known:      map[camera.DeviceID]camera.DeviceInfo{},
-		rescanCh:   make(chan struct{}, 1),
-		stop:       make(chan struct{}),
-		done:       make(chan struct{}),
+		options:         options,
+		log:             logger,
+		settings:        updated,
+		registered:      map[hotkey.Action]hotkey.Key{},
+		known:           map[camera.DeviceID]camera.DeviceInfo{},
+		rescanRequested: make(chan struct{}, 1),
+		stop:            make(chan struct{}),
+		done:            make(chan struct{}),
 	}
 }
 
 // Start registers hotkeys (if enabled) and starts camera monitoring.
 // It returns hotkey registration problems; the app keeps running regardless.
-func (c *Core) Start() error {
-	err := c.syncHotkeys(true)
-	c.mu.Lock()
-	c.started = true
-	c.mu.Unlock()
-	go c.monitor()
+func (core *Core) Start() error {
+	err := core.syncHotkeys(true)
+	core.mutex.Lock()
+	core.started = true
+	core.mutex.Unlock()
+	go core.monitor()
 	return err
 }
 
 // Shutdown stops monitoring, unregisters hotkeys and releases the camera.
-func (c *Core) Shutdown() {
-	c.stopOnce.Do(func() {
-		c.mu.Lock()
-		started := c.started
-		c.mu.Unlock()
-		close(c.stop)
+func (core *Core) Shutdown() {
+	core.stopOnce.Do(func() {
+		core.mutex.Lock()
+		started := core.started
+		core.mutex.Unlock()
+		close(core.stop)
 		if started {
-			<-c.done
+			<-core.done
 		}
-		c.regMu.Lock()
-		for a := range c.registered {
-			c.opts.Registrar.Unregister(a)
-			delete(c.registered, a)
+		core.registrationMutex.Lock()
+		for action := range core.registered {
+			core.options.Registrar.Unregister(action)
+			delete(core.registered, action)
 		}
-		c.lastSync = "stopped"
-		c.regMu.Unlock()
-		c.scanMu.Lock()
-		c.mu.Lock()
-		conn := c.conn
-		c.conn = nil
-		c.mu.Unlock()
-		if conn != nil {
-			conn.close()
+		core.lastSync = "stopped"
+		core.registrationMutex.Unlock()
+		core.scanMutex.Lock()
+		core.mutex.Lock()
+		link := core.connected
+		core.connected = nil
+		core.mutex.Unlock()
+		if link != nil {
+			link.close()
 		}
-		c.scanMu.Unlock()
-		c.log.Printf("shutdown complete")
+		core.scanMutex.Unlock()
+		core.log.Printf("shutdown complete")
 	})
 }
 
 // Settings returns a copy of the current settings.
-func (c *Core) Settings() settings.Settings {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.set.Clone()
+func (core *Core) Settings() settings.Settings {
+	core.mutex.Lock()
+	defer core.mutex.Unlock()
+	return core.settings.Clone()
 }
 
 // Snapshot returns the state for display.
-func (c *Core) Snapshot() Snapshot {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	sn := Snapshot{
-		Status:        c.status,
-		Detail:        c.detail,
-		Bindings:      c.set.Bindings(),
-		Enabled:       c.set.HotkeysEnabled,
-		Rebinding:     c.rebinding,
-		RebindAction:  c.rebindAction,
-		HotkeyProblem: c.hotkeyProblem,
-		SaveProblem:   c.saveProblem,
-		Unsupported:   c.unsupported,
+func (core *Core) Snapshot() Snapshot {
+	core.mutex.Lock()
+	defer core.mutex.Unlock()
+	snapshot := Snapshot{
+		Status:        core.status,
+		Detail:        core.detail,
+		Bindings:      core.settings.Bindings(),
+		Enabled:       core.settings.HotkeysEnabled,
+		Rebinding:     core.rebinding,
+		RebindAction:  core.rebindAction,
+		HotkeyProblem: core.hotkeyProblem,
+		SaveProblem:   core.saveProblem,
+		Unsupported:   core.unsupported,
 	}
-	pref := camera.DeviceID(c.set.PreferredCamera)
+	preferred := camera.DeviceID(core.settings.PreferredCamera)
 	seen := false
-	for _, d := range c.present {
-		e := CameraEntry{Info: d, Present: true, Selected: d.ID == pref}
-		seen = seen || e.Selected
-		sn.Cameras = append(sn.Cameras, e)
+	for _, found := range core.present {
+		entry := CameraEntry{Info: found, Present: true, Selected: found.ID == preferred}
+		seen = seen || entry.Selected
+		snapshot.Cameras = append(snapshot.Cameras, entry)
 	}
-	if pref != "" {
-		info, ok := c.known[pref]
+	if preferred != "" {
+		info, ok := core.known[preferred]
 		if !ok {
-			info = camera.DeviceInfo{ID: pref, Name: "Saved camera"}
+			info = camera.DeviceInfo{ID: preferred, Name: "Saved camera"}
 		}
-		sn.Selected, sn.HasSelection = info, true
-		if !seen && !c.needsChoice {
-			sn.Cameras = append(sn.Cameras, CameraEntry{Info: info, Selected: true})
+		snapshot.Selected, snapshot.HasSelection = info, true
+		if !seen && !core.needsChoice {
+			snapshot.Cameras = append(snapshot.Cameras, CameraEntry{Info: info, Selected: true})
 		}
 	}
-	zc := c.selectedZoomLocked()
-	for _, a := range c.offeredLocked(zc) {
-		l := ActionEntry{Action: a}
-		if zc.MaxMagnification > 0 && a.IsZoom() {
-			l.Magnification = c.targetFor(a, pref, zc)
+	capability := core.selectedZoomLocked()
+	for _, action := range core.offeredLocked(capability) {
+		offered := ActionEntry{Action: action}
+		if capability.MaxMagnification > 0 && action.IsZoom() {
+			offered.Magnification = core.targetFor(action, preferred, capability)
 		}
-		sn.Actions = append(sn.Actions, l)
+		snapshot.Actions = append(snapshot.Actions, offered)
 	}
-	return sn
+	return snapshot
 }
 
 // selectedZoomLocked is the selected camera's zoom capability: from the open
 // device, else from discovery, else zero (never seen).
-func (c *Core) selectedZoomLocked() camera.ZoomCapability {
-	pref := camera.DeviceID(c.set.PreferredCamera)
-	if c.conn != nil && c.conn.id == pref {
-		return c.conn.cap
+func (core *Core) selectedZoomLocked() camera.ZoomCapability {
+	preferred := camera.DeviceID(core.settings.PreferredCamera)
+	if core.connected != nil && core.connected.id == preferred {
+		return core.connected.cap
 	}
-	return c.known[pref].Zoom
+	return core.known[preferred].Zoom
 }
 
-// offeredLocked lists the actions a camera with capability zc offers.
-func (c *Core) offeredLocked(zc camera.ZoomCapability) []hotkey.Action {
-	out := make([]hotkey.Action, 0, len(hotkey.Actions))
-	for _, a := range hotkey.Actions {
-		if c.offers(zc, a) {
-			out = append(out, a)
+// offeredLocked lists the actions a camera with this capability offers.
+func (core *Core) offeredLocked(capability camera.ZoomCapability) []hotkey.Action {
+	offered := make([]hotkey.Action, 0, len(hotkey.Actions))
+	for _, action := range hotkey.Actions {
+		if core.offers(capability, action) {
+			offered = append(offered, action)
 		}
 	}
-	return out
+	return offered
 }
 
-// offers reports whether a camera with capability zc offers action a.
-func (c *Core) offers(zc camera.ZoomCapability, a hotkey.Action) bool {
-	switch a {
+// offers reports whether a camera with this capability offers the action.
+func (core *Core) offers(capability camera.ZoomCapability, action hotkey.Action) bool {
+	switch action {
 	case hotkey.Halfway:
-		return zc.HalfwayMagnification > 0
+		return capability.HalfwayMagnification > 0
 	case hotkey.Tracking:
-		return zc.Tracking
+		return capability.Tracking
 	case hotkey.Gestures:
-		return zc.Gestures
+		return capability.Gestures
 	}
 	return true
 }
@@ -307,139 +307,139 @@ func (c *Core) offers(zc camera.ZoomCapability, a hotkey.Action) bool {
 // OnChange fires; it does nothing when nothing relevant changed, so a key
 // that failed to register is not retried until the bindings, the camera's
 // levels or the enabled state change.
-func (c *Core) SyncHotkeys() { c.syncHotkeys(false) }
+func (core *Core) SyncHotkeys() { core.syncHotkeys(false) }
 
-func (c *Core) syncHotkeys(force bool) error {
-	c.mu.Lock()
-	if c.rebinding {
-		c.mu.Unlock()
+func (core *Core) syncHotkeys(force bool) error {
+	core.mutex.Lock()
+	if core.rebinding {
+		core.mutex.Unlock()
 		return nil
 	}
-	b := c.set.Bindings()
+	bindings := core.settings.Bindings()
 	want := map[hotkey.Action]bool{}
-	if c.set.HotkeysEnabled {
-		for _, a := range c.offeredLocked(c.selectedZoomLocked()) {
+	if core.settings.HotkeysEnabled {
+		for _, action := range core.offeredLocked(core.selectedZoomLocked()) {
 			// MIDI-bound actions need no OS hot key.
-			want[a] = !b.Get(a).IsMIDI()
+			want[action] = !bindings.Get(action).IsMIDI()
 		}
 	}
-	c.mu.Unlock()
+	core.mutex.Unlock()
 
-	sig := fmt.Sprint(b, want)
-	c.regMu.Lock()
-	if c.lastSync == "stopped" || (!force && sig == c.lastSync) {
-		c.regMu.Unlock()
+	signature := fmt.Sprint(bindings, want)
+	core.registrationMutex.Lock()
+	if core.lastSync == "stopped" || (!force && signature == core.lastSync) {
+		core.registrationMutex.Unlock()
 		return nil
 	}
-	c.lastSync = sig
-	var errs []error
-	for _, a := range hotkey.Actions {
-		k, had := c.registered[a]
+	core.lastSync = signature
+	var failures []error
+	for _, action := range hotkey.Actions {
+		key, had := core.registered[action]
 		switch {
-		case want[a] && (!had || k != b.Get(a)):
-			if err := c.opts.Registrar.Register(a, b.Get(a)); err != nil {
-				errs = append(errs, fmt.Errorf("%s (%s): %w", a, b.Get(a), err))
+		case want[action] && (!had || key != bindings.Get(action)):
+			if err := core.options.Registrar.Register(action, bindings.Get(action)); err != nil {
+				failures = append(failures, fmt.Errorf("%s (%s): %w", action, bindings.Get(action), err))
 			} else {
-				c.registered[a] = b.Get(a)
+				core.registered[action] = bindings.Get(action)
 			}
-		case !want[a] && had:
-			c.opts.Registrar.Unregister(a)
-			delete(c.registered, a)
+		case !want[action] && had:
+			core.options.Registrar.Unregister(action)
+			delete(core.registered, action)
 		}
 	}
-	c.regMu.Unlock()
+	core.registrationMutex.Unlock()
 
-	err := errors.Join(errs...)
+	err := errors.Join(failures...)
 	problem := ""
 	if err != nil {
 		problem = err.Error()
-		c.log.Printf("hotkey registration: %v", err)
+		core.log.Printf("hotkey registration: %v", err)
 	}
-	c.mu.Lock()
-	changed := c.hotkeyProblem != problem
-	c.hotkeyProblem = problem
-	c.mu.Unlock()
+	core.mutex.Lock()
+	changed := core.hotkeyProblem != problem
+	core.hotkeyProblem = problem
+	core.mutex.Unlock()
 	if changed && !force {
-		c.notify()
+		core.notify()
 	}
 	return err
 }
 
 // TriggerRescan asks the monitor to rescan soon (e.g. on a device change).
-func (c *Core) TriggerRescan() {
+func (core *Core) TriggerRescan() {
 	select {
-	case c.rescanCh <- struct{}{}:
+	case core.rescanRequested <- struct{}{}:
 	default:
 	}
 }
 
-func (c *Core) monitor() {
-	defer close(c.done)
+func (core *Core) monitor() {
+	defer close(core.done)
 	var tick <-chan time.Time
-	if c.opts.PollInterval > 0 {
-		t := time.NewTicker(c.opts.PollInterval)
-		defer t.Stop()
-		tick = t.C
+	if core.options.PollInterval > 0 {
+		ticker := time.NewTicker(core.options.PollInterval)
+		defer ticker.Stop()
+		tick = ticker.C
 	}
-	c.Rescan()
+	core.Rescan()
 	for {
 		select {
-		case <-c.stop:
+		case <-core.stop:
 			return
-		case <-c.rescanCh:
-			c.Rescan()
+		case <-core.rescanRequested:
+			core.Rescan()
 		case <-tick:
-			c.Rescan()
+			core.Rescan()
 		}
 	}
 }
 
 // Press applies an action's zoom. It never blocks on the camera: the command
 // is queued and supersedes any not-yet-sent command.
-func (c *Core) Press(a hotkey.Action) {
-	at := time.Now()
-	c.mu.Lock()
-	if !c.set.HotkeysEnabled || c.rebinding {
-		c.mu.Unlock()
+func (core *Core) Press(action hotkey.Action) {
+	pressedAt := time.Now()
+	core.mutex.Lock()
+	if !core.settings.HotkeysEnabled || core.rebinding {
+		core.mutex.Unlock()
 		return
 	}
-	conn := c.conn
-	if conn == nil {
-		st := c.status
-		c.mu.Unlock()
-		c.log.Printf("%s pressed: no camera (%s)", a, st)
+	link := core.connected
+	if link == nil {
+		status := core.status
+		core.mutex.Unlock()
+		core.log.Printf("%s pressed: no camera (%s)", action, status)
 		return
 	}
-	if a == hotkey.Halfway && conn.cap.HalfwayMagnification == 0 {
-		c.mu.Unlock()
-		c.log.Printf("%s pressed: %s has no halfway level", a, conn.info.Name)
+	if action == hotkey.Halfway && link.cap.HalfwayMagnification == 0 {
+		core.mutex.Unlock()
+		core.log.Printf("%s pressed: %s has no halfway level", action, link.info.Name)
 		return
 	}
-	if !a.IsZoom() {
-		offered := c.offers(conn.cap, a)
-		c.mu.Unlock()
+	if !action.IsZoom() {
+		offered := core.offers(link.cap, action)
+		core.mutex.Unlock()
 		if !offered {
-			c.log.Printf("%s pressed: not supported by %s", a, conn.info.Name)
+			core.log.Printf("%s pressed: not supported by %s", action, link.info.Name)
 			return
 		}
-		conn.submit(request{action: a, at: at})
+		link.submit(request{action: action, pressedAt: pressedAt})
 		return
 	}
-	mag := c.targetLocked(a, conn)
-	c.mu.Unlock()
-	conn.submit(request{action: a, mag: mag, at: at})
+	magnification := core.targetLocked(action, link)
+	core.mutex.Unlock()
+	link.submit(request{action: action, magnification: magnification, pressedAt: pressedAt})
 }
 
-// PressBinding presses the action bound to k, for bindings that arrive
+// PressBinding presses the action bound to key, for bindings that arrive
 // without an OS hot key (MIDI triggers). Safe from any goroutine and never
-// blocks on the camera. It reports whether an action is bound to k.
-func (c *Core) PressBinding(k hotkey.Key) bool {
-	c.mu.Lock()
-	b := c.set.Bindings()
-	c.mu.Unlock()
-	for _, a := range hotkey.Actions {
-		if b.Get(a) == k {
-			c.Press(a)
+// blocks on the camera. It reports whether an action is bound to it.
+func (core *Core) PressBinding(key hotkey.Key) bool {
+	core.mutex.Lock()
+	bindings := core.settings.Bindings()
+	core.mutex.Unlock()
+	for _, action := range hotkey.Actions {
+		if bindings.Get(action) == key {
+			core.Press(action)
 			return true
 		}
 	}
@@ -447,220 +447,220 @@ func (c *Core) PressBinding(k hotkey.Key) bool {
 }
 
 // Rebinding reports whether a rebind is in progress. Safe from any goroutine.
-func (c *Core) Rebinding() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.rebinding
+func (core *Core) Rebinding() bool {
+	core.mutex.Lock()
+	defer core.mutex.Unlock()
+	return core.rebinding
 }
 
 // Target returns the magnification an action selects on the current camera.
-func (c *Core) Target(a hotkey.Action) (float64, bool) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.conn == nil {
+func (core *Core) Target(action hotkey.Action) (float64, bool) {
+	core.mutex.Lock()
+	defer core.mutex.Unlock()
+	if core.connected == nil {
 		return 0, false
 	}
-	return c.targetLocked(a, c.conn), true
+	return core.targetLocked(action, core.connected), true
 }
 
-func (c *Core) targetLocked(a hotkey.Action, conn *connection) float64 {
-	return c.targetFor(a, conn.id, conn.cap)
+func (core *Core) targetLocked(action hotkey.Action, link *connection) float64 {
+	return core.targetFor(action, link.id, link.cap)
 }
 
 // targetFor resolves an action's magnification for camera id: per-camera
 // override, else the global setting, else the camera's own level.
-func (c *Core) targetFor(a hotkey.Action, id camera.DeviceID, zc camera.ZoomCapability) float64 {
-	ov, overridden := c.set.CameraZoom[string(id)]
+func (core *Core) targetFor(action hotkey.Action, id camera.DeviceID, capability camera.ZoomCapability) float64 {
+	override, overridden := core.settings.CameraZoom[string(id)]
 	if !overridden { // written for the camera without naming its port
-		ov = c.set.CameraZoom[string(id.WithoutPort())]
+		override = core.settings.CameraZoom[string(id.WithoutPort())]
 	}
-	maxMag := zc.MaxMagnification
-	var m float64
-	switch a {
+	maxMagnification := capability.MaxMagnification
+	var magnification float64
+	switch action {
 	case hotkey.Halfway:
-		m = c.set.HalfwayZoom
-		if ov.Halfway > 0 {
-			m = ov.Halfway
+		magnification = core.settings.HalfwayZoom
+		if override.Halfway > 0 {
+			magnification = override.Halfway
 		}
-		if m == 0 {
-			m = zc.HalfwayMagnification
+		if magnification == 0 {
+			magnification = capability.HalfwayMagnification
 		}
-		if m == 0 {
-			m = 1
+		if magnification == 0 {
+			magnification = 1
 		}
 	case hotkey.CloseUp:
-		m = c.set.CloseUpZoom
-		if ov.CloseUp > 0 {
-			m = ov.CloseUp
+		magnification = core.settings.CloseUpZoom
+		if override.CloseUp > 0 {
+			magnification = override.CloseUp
 		}
-		if m == 0 {
-			m = maxMag
+		if magnification == 0 {
+			magnification = maxMagnification
 		}
 	default:
-		m = c.set.NormalZoom
-		if ov.Normal > 0 {
-			m = ov.Normal
+		magnification = core.settings.NormalZoom
+		if override.Normal > 0 {
+			magnification = override.Normal
 		}
 	}
-	return zoom.Clamp(m, maxMag)
+	return zoom.Clamp(magnification, maxMagnification)
 }
 
 // SelectCamera makes id the preferred camera and connects to it.
-func (c *Core) SelectCamera(id camera.DeviceID) {
-	c.mu.Lock()
-	if c.set.PreferredCamera == string(id) {
-		c.mu.Unlock()
+func (core *Core) SelectCamera(id camera.DeviceID) {
+	core.mutex.Lock()
+	if core.settings.PreferredCamera == string(id) {
+		core.mutex.Unlock()
 		return
 	}
-	c.set.PreferredCamera = string(id)
-	s := c.set.Clone()
-	c.mu.Unlock()
-	c.log.Printf("camera selected: %s", id)
-	c.save(s)
-	c.notify()
-	c.TriggerRescan()
+	core.settings.PreferredCamera = string(id)
+	updated := core.settings.Clone()
+	core.mutex.Unlock()
+	core.log.Printf("camera selected: %s", id)
+	core.save(updated)
+	core.notify()
+	core.TriggerRescan()
 }
 
 // SetEnabled enables or disables both hotkeys and persists the choice.
-func (c *Core) SetEnabled(on bool) error {
-	c.mu.Lock()
-	c.set.HotkeysEnabled = on
-	s := c.set.Clone()
-	c.mu.Unlock()
-	err := c.syncHotkeys(true)
-	c.log.Printf("hotkeys enabled=%v", on)
-	c.save(s)
-	c.notify()
+func (core *Core) SetEnabled(on bool) error {
+	core.mutex.Lock()
+	core.settings.HotkeysEnabled = on
+	updated := core.settings.Clone()
+	core.mutex.Unlock()
+	err := core.syncHotkeys(true)
+	core.log.Printf("hotkeys enabled=%v", on)
+	core.save(updated)
+	core.notify()
 	return err
 }
 
 // BeginRebind enters rebinding for a. Presses are ignored until it ends.
-func (c *Core) BeginRebind(a hotkey.Action) {
-	c.mu.Lock()
-	c.rebinding, c.rebindAction = true, a
-	c.mu.Unlock()
-	c.notify()
+func (core *Core) BeginRebind(action hotkey.Action) {
+	core.mutex.Lock()
+	core.rebinding, core.rebindAction = true, action
+	core.mutex.Unlock()
+	core.notify()
 }
 
 // CancelRebind leaves rebinding without changes.
-func (c *Core) CancelRebind() {
-	c.mu.Lock()
-	c.rebinding = false
-	c.mu.Unlock()
-	c.notify()
+func (core *Core) CancelRebind() {
+	core.mutex.Lock()
+	core.rebinding = false
+	core.mutex.Unlock()
+	core.notify()
 }
 
-// CompleteRebind binds the action being rebound to k. The binding is
+// CompleteRebind binds the action being rebound to key. The binding is
 // validated, registered (or, while hotkeys are disabled, test-registered)
 // and persisted only after registration succeeds. On any error the previous
 // binding stays in effect. Rebinding ends either way.
-func (c *Core) CompleteRebind(k hotkey.Key) error {
-	c.mu.Lock()
-	if !c.rebinding {
-		c.mu.Unlock()
+func (core *Core) CompleteRebind(key hotkey.Key) error {
+	core.mutex.Lock()
+	if !core.rebinding {
+		core.mutex.Unlock()
 		return errors.New("not rebinding")
 	}
-	a := c.rebindAction
-	b := c.set.Bindings()
-	enabled := c.set.HotkeysEnabled
-	c.rebinding = false
-	c.mu.Unlock()
-	defer c.notify()
+	action := core.rebindAction
+	bindings := core.settings.Bindings()
+	enabled := core.settings.HotkeysEnabled
+	core.rebinding = false
+	core.mutex.Unlock()
+	defer core.notify()
 
-	if err := hotkey.CheckRebind(b, a, k); err != nil {
-		c.log.Printf("rebind %s rejected: %v", a, err)
+	if err := hotkey.CheckRebind(bindings, action, key); err != nil {
+		core.log.Printf("rebind %s rejected: %v", action, err)
 		return err
 	}
-	if b.Get(a) == k {
-		return c.registerAgain(a, k, enabled)
+	if bindings.Get(action) == key {
+		return core.registerAgain(action, key, enabled)
 	}
-	c.regMu.Lock()
-	if k.IsMIDI() {
+	core.registrationMutex.Lock()
+	if key.IsMIDI() {
 		// A MIDI trigger needs no registration; release the action's key.
-		if _, had := c.registered[a]; had {
-			c.opts.Registrar.Unregister(a)
-			delete(c.registered, a)
+		if _, had := core.registered[action]; had {
+			core.options.Registrar.Unregister(action)
+			delete(core.registered, action)
 		}
-		c.regMu.Unlock()
-		c.mu.Lock()
-		c.set = c.set.WithBindings(b.With(a, k))
-		s := c.set.Clone()
-		c.mu.Unlock()
-		c.log.Printf("rebound %s: %s -> %s", a, b.Get(a), k)
-		c.save(s)
+		core.registrationMutex.Unlock()
+		core.mutex.Lock()
+		core.settings = core.settings.WithBindings(bindings.With(action, key))
+		updated := core.settings.Clone()
+		core.mutex.Unlock()
+		core.log.Printf("rebound %s: %s -> %s", action, bindings.Get(action), key)
+		core.save(updated)
 		return nil
 	}
-	if err := c.opts.Registrar.Register(a, k); err != nil {
-		c.regMu.Unlock()
-		c.log.Printf("rebind %s to %s failed: %v", a, k, err)
-		return fmt.Errorf("%s: %w", k, err)
+	if err := core.options.Registrar.Register(action, key); err != nil {
+		core.registrationMutex.Unlock()
+		core.log.Printf("rebind %s to %s failed: %v", action, key, err)
+		return fmt.Errorf("%s: %w", key, err)
 	}
-	c.registered[a] = k
-	c.mu.Lock()
+	core.registered[action] = key
+	core.mutex.Lock()
 	offered := false
-	for _, o := range c.offeredLocked(c.selectedZoomLocked()) {
-		offered = offered || o == a
+	for _, other := range core.offeredLocked(core.selectedZoomLocked()) {
+		offered = offered || other == action
 	}
-	c.mu.Unlock()
+	core.mutex.Unlock()
 	if !enabled || !offered {
 		// Registration was only a test that the key is free.
-		c.opts.Registrar.Unregister(a)
-		delete(c.registered, a)
+		core.options.Registrar.Unregister(action)
+		delete(core.registered, action)
 	}
-	c.regMu.Unlock()
-	c.mu.Lock()
-	c.set = c.set.WithBindings(b.With(a, k))
-	s := c.set.Clone()
-	c.mu.Unlock()
-	c.log.Printf("rebound %s: %s -> %s", a, b.Get(a), k)
-	c.save(s)
+	core.registrationMutex.Unlock()
+	core.mutex.Lock()
+	core.settings = core.settings.WithBindings(bindings.With(action, key))
+	updated := core.settings.Clone()
+	core.mutex.Unlock()
+	core.log.Printf("rebound %s: %s -> %s", action, bindings.Get(action), key)
+	core.save(updated)
 	return nil
 }
 
 // registerAgain handles rebinding an action to the key it already has: the key
 // may have been taken by another application when it was first tried.
-func (c *Core) registerAgain(a hotkey.Action, k hotkey.Key, enabled bool) error {
-	c.syncHotkeys(true)
-	c.mu.Lock()
-	offered := c.offers(c.selectedZoomLocked(), a)
-	c.mu.Unlock()
-	c.regMu.Lock()
-	_, registered := c.registered[a]
-	c.regMu.Unlock()
-	if enabled && offered && !k.IsMIDI() && !registered {
-		return fmt.Errorf("%s: %w", k, hotkey.ErrUnavailable)
+func (core *Core) registerAgain(action hotkey.Action, key hotkey.Key, enabled bool) error {
+	core.syncHotkeys(true)
+	core.mutex.Lock()
+	offered := core.offers(core.selectedZoomLocked(), action)
+	core.mutex.Unlock()
+	core.registrationMutex.Lock()
+	_, registered := core.registered[action]
+	core.registrationMutex.Unlock()
+	if enabled && offered && !key.IsMIDI() && !registered {
+		return fmt.Errorf("%s: %w", key, hotkey.ErrUnavailable)
 	}
 	return nil
 }
 
-func (c *Core) save(s settings.Settings) {
-	if c.opts.Store == nil {
+func (core *Core) save(updated settings.Settings) {
+	if core.options.Store == nil {
 		return
 	}
 	problem := ""
-	if err := c.opts.Store.Save(s); err != nil {
-		c.log.Printf("saving settings: %v", err)
+	if err := core.options.Store.Save(updated); err != nil {
+		core.log.Printf("saving settings: %v", err)
 		problem = err.Error()
 	}
-	c.mu.Lock()
-	changed := c.saveProblem != problem
-	c.saveProblem = problem
-	c.mu.Unlock()
+	core.mutex.Lock()
+	changed := core.saveProblem != problem
+	core.saveProblem = problem
+	core.mutex.Unlock()
 	if changed {
-		c.notify()
+		core.notify()
 	}
 }
 
-func (c *Core) notify() {
-	if c.opts.OnChange != nil {
-		c.opts.OnChange()
+func (core *Core) notify() {
+	if core.options.OnChange != nil {
+		core.options.OnChange()
 	}
 }
 
 func findInfo(list []camera.DeviceInfo, id camera.DeviceID) (camera.DeviceInfo, bool) {
-	for _, d := range list {
-		if d.ID == id {
-			return d, true
+	for _, info := range list {
+		if info.ID == id {
+			return info, true
 		}
 	}
 	return camera.DeviceInfo{}, false
@@ -669,20 +669,20 @@ func findInfo(list []camera.DeviceInfo, id camera.DeviceID) (camera.DeviceInfo, 
 // chosenLocked finds the chosen camera among those connected. A camera with no
 // serial number changes ID when an identical one comes or goes, so the one in use
 // is followed by its attachment, and one alone again by the port it was chosen in.
-func (c *Core) chosenLocked(found []camera.DeviceInfo, chosen camera.DeviceID) (camera.DeviceInfo, bool) {
-	if c.conn != nil && c.conn.id == chosen && c.conn.info.Attachment != "" {
-		for _, d := range found {
-			if d.Adapter == c.conn.info.Adapter && d.Attachment == c.conn.info.Attachment {
-				return d, true
+func (core *Core) chosenLocked(found []camera.DeviceInfo, chosen camera.DeviceID) (camera.DeviceInfo, bool) {
+	if core.connected != nil && core.connected.id == chosen && core.connected.info.Attachment != "" {
+		for _, info := range found {
+			if info.Adapter == core.connected.info.Adapter && info.Attachment == core.connected.info.Attachment {
+				return info, true
 			}
 		}
 	}
-	if d, connected := findInfo(found, chosen); connected {
-		return d, true
+	if info, connected := findInfo(found, chosen); connected {
+		return info, true
 	}
-	for _, d := range found {
-		if d.PortID != "" && d.PortID == chosen {
-			return d, true
+	for _, info := range found {
+		if info.PortID != "" && info.PortID == chosen {
+			return info, true
 		}
 	}
 	return camera.DeviceInfo{}, false
@@ -691,8 +691,8 @@ func (c *Core) chosenLocked(found []camera.DeviceInfo, chosen camera.DeviceID) (
 // anyCouldBe reports whether the chosen camera, remembered without a port, could
 // be any of several identical ones.
 func anyCouldBe(found []camera.DeviceInfo, chosen camera.DeviceID) bool {
-	for _, d := range found {
-		if d.ID != chosen && d.PortID != "" && d.PortID.WithoutPort() == chosen {
+	for _, info := range found {
+		if info.ID != chosen && info.PortID != "" && info.PortID.WithoutPort() == chosen {
 			return true
 		}
 	}
@@ -701,166 +701,166 @@ func anyCouldBe(found []camera.DeviceInfo, chosen camera.DeviceID) bool {
 
 // Rescan discovers cameras and reconciles the connection. It never switches
 // away from a chosen camera that is merely disconnected.
-func (c *Core) Rescan() {
-	c.scanMu.Lock()
-	defer c.scanMu.Unlock()
+func (core *Core) Rescan() {
+	core.scanMutex.Lock()
+	defer core.scanMutex.Unlock()
 
 	var found []camera.DeviceInfo
 	var scanErrs []error
 	adapters := map[string]camera.Adapter{}
-	for _, a := range c.opts.Adapters {
-		adapters[a.Name()] = a
-		infos, err := a.Discover()
+	for _, adapter := range core.options.Adapters {
+		adapters[adapter.Name()] = adapter
+		infos, err := adapter.Discover()
 		if err != nil {
-			scanErrs = append(scanErrs, fmt.Errorf("%s: %w", a.Name(), err))
+			scanErrs = append(scanErrs, fmt.Errorf("%s: %w", adapter.Name(), err))
 			continue
 		}
 		found = append(found, infos...)
 	}
 	scanErr := errors.Join(scanErrs...)
 	var unsupported []string
-	if c.opts.Unsupported != nil {
-		unsupported = c.opts.Unsupported()
+	if core.options.Unsupported != nil {
+		unsupported = core.options.Unsupported()
 	}
 
-	c.mu.Lock()
-	unsupportedChanged := !slices.Equal(unsupported, c.unsupported)
+	core.mutex.Lock()
+	unsupportedChanged := !slices.Equal(unsupported, core.unsupported)
 	if unsupportedChanged && len(unsupported) > 0 {
-		c.log.Printf("cameras not supported: %q", unsupported)
+		core.log.Printf("cameras not supported: %q", unsupported)
 	}
-	c.unsupported = unsupported
-	if msg := fmt.Sprint(scanErr); scanErr != nil && msg != c.lastScanErr {
-		c.log.Printf("camera discovery: %v", scanErr)
-		c.lastScanErr = msg
+	core.unsupported = unsupported
+	if problem := fmt.Sprint(scanErr); scanErr != nil && problem != core.lastScanErr {
+		core.log.Printf("camera discovery: %v", scanErr)
+		core.lastScanErr = problem
 	} else if scanErr == nil {
-		c.lastScanErr = ""
+		core.lastScanErr = ""
 	}
-	c.present = found
-	for _, d := range found {
-		c.known[d.ID] = d
+	core.present = found
+	for _, info := range found {
+		core.known[info.ID] = info
 	}
-	pref := camera.DeviceID(c.set.PreferredCamera)
+	preferred := camera.DeviceID(core.settings.PreferredCamera)
 	var save *settings.Settings
-	if pref == "" && len(found) == 1 {
-		pref = found[0].ID
-		c.set.PreferredCamera = string(pref)
-		s := c.set.Clone()
-		save = &s
-		c.log.Printf("auto-selected only camera: %s (%s)", found[0].Name, pref)
+	if preferred == "" && len(found) == 1 {
+		preferred = found[0].ID
+		core.settings.PreferredCamera = string(preferred)
+		updated := core.settings.Clone()
+		save = &updated
+		core.log.Printf("auto-selected only camera: %s (%s)", found[0].Name, preferred)
 	}
-	target, haveTarget := c.chosenLocked(found, pref)
-	c.needsChoice = !haveTarget && anyCouldBe(found, pref)
-	if haveTarget && target.ID != pref {
+	target, haveTarget := core.chosenLocked(found, preferred)
+	core.needsChoice = !haveTarget && anyCouldBe(found, preferred)
+	if haveTarget && target.ID != preferred {
 		// The same camera, whose ID changed as an identical one came or went.
-		if c.conn != nil && c.conn.id == pref {
-			c.conn.id = target.ID
+		if core.connected != nil && core.connected.id == preferred {
+			core.connected.id = target.ID
 		}
-		pref = target.ID
-		c.set.PreferredCamera = string(pref)
-		s := c.set.Clone()
-		save = &s
-		c.log.Printf("%s is now identified as %s", target.Name, pref)
+		preferred = target.ID
+		core.settings.PreferredCamera = string(preferred)
+		updated := core.settings.Clone()
+		save = &updated
+		core.log.Printf("%s is now identified as %s", target.Name, preferred)
 	}
 
 	var toClose *connection
-	if c.conn != nil && (!haveTarget || c.conn.id != target.ID || c.conn.info.Attachment != target.Attachment || c.conn.failed.Load()) {
-		toClose = c.conn
-		c.conn = nil
+	if core.connected != nil && (!haveTarget || core.connected.id != target.ID || core.connected.info.Attachment != target.Attachment || core.connected.failed.Load()) {
+		toClose = core.connected
+		core.connected = nil
 	}
-	needOpen := haveTarget && c.conn == nil
-	prevStatus := c.status
+	needOpen := haveTarget && core.connected == nil
+	previousStatus := core.status
 	switch {
-	case c.conn != nil:
+	case core.connected != nil:
 	case needOpen:
-		c.status, c.detail = StatusConnecting, ""
+		core.status, core.detail = StatusConnecting, ""
 	case scanErr != nil && len(found) == 0:
-		c.status, c.detail = StatusError, scanErr.Error()
-	case pref != "" && !c.needsChoice:
-		c.status, c.detail = StatusWaiting, ""
+		core.status, core.detail = StatusError, scanErr.Error()
+	case preferred != "" && !core.needsChoice:
+		core.status, core.detail = StatusWaiting, ""
 	case len(found) == 0:
-		c.status, c.detail = StatusNoCamera, ""
+		core.status, core.detail = StatusNoCamera, ""
 	default:
-		c.status, c.detail = StatusSelectCamera, ""
+		core.status, core.detail = StatusSelectCamera, ""
 	}
-	changed := prevStatus != c.status || unsupportedChanged
-	c.mu.Unlock()
+	changed := previousStatus != core.status || unsupportedChanged
+	core.mutex.Unlock()
 
 	if save != nil {
-		c.save(*save)
+		core.save(*save)
 	}
 	if toClose != nil {
 		toClose.close()
-		if !c.retrying() {
-			c.log.Printf("camera released: %s", toClose.info.Name)
+		if !core.retrying() {
+			core.log.Printf("camera released: %s", toClose.info.Name)
 		}
 	}
 	if needOpen {
-		c.connect(adapters[target.Adapter], target)
+		core.connect(adapters[target.Adapter], target)
 		changed = true
 	}
 	if changed || save != nil {
-		c.notify()
+		core.notify()
 	}
 }
 
-func (c *Core) connect(a camera.Adapter, info camera.DeviceInfo) {
-	var dev camera.Device
+func (core *Core) connect(adapter camera.Adapter, info camera.DeviceInfo) {
+	var device camera.Device
 	err := fmt.Errorf("adapter %q not available", info.Adapter)
-	if a != nil {
-		dev, err = a.Open(info.ID)
+	if adapter != nil {
+		device, err = adapter.Open(info.ID)
 	}
-	c.mu.Lock()
+	core.mutex.Lock()
 	if err != nil {
-		msg := err.Error()
-		if c.status != StatusError || c.detail != msg {
-			c.log.Printf("connecting %s: %v", info.Name, err)
+		problem := err.Error()
+		if core.status != StatusError || core.detail != problem {
+			core.log.Printf("connecting %s: %v", info.Name, err)
 		}
-		c.status, c.detail = StatusError, msg
-		c.mu.Unlock()
+		core.status, core.detail = StatusError, problem
+		core.mutex.Unlock()
 		return
 	}
-	if c.set.PreferredCamera != string(info.ID) {
-		c.mu.Unlock()
-		dev.Close()
+	if core.settings.PreferredCamera != string(info.ID) {
+		core.mutex.Unlock()
+		device.Close()
 		return
 	}
-	conn := newConnection(c, dev)
-	c.conn = conn
-	c.status, c.detail = StatusConnected, ""
-	mag := c.targetLocked(hotkey.Normal, conn)
-	retrying := c.failures > 0
-	c.mu.Unlock()
+	link := newConnection(core, device)
+	core.connected = link
+	core.status, core.detail = StatusConnected, ""
+	magnification := core.targetLocked(hotkey.Normal, link)
+	retrying := core.failures > 0
+	core.mutex.Unlock()
 	if !retrying {
-		c.log.Printf("camera connected: %s; %s", info.Name, conn.cap.Description)
+		core.log.Printf("camera connected: %s; %s", info.Name, link.cap.Description)
 	}
 	// Start from a known state: normal framing.
-	conn.submit(request{action: hotkey.Normal, mag: mag, at: time.Now(), quiet: true})
+	link.submit(request{action: hotkey.Normal, magnification: magnification, pressedAt: time.Now(), quiet: true})
 }
 
-func (c *Core) deviceFailed(conn *connection, err error) {
-	c.mu.Lock()
-	if c.conn != conn {
-		c.mu.Unlock()
+func (core *Core) deviceFailed(link *connection, err error) {
+	core.mutex.Lock()
+	if core.connected != link {
+		core.mutex.Unlock()
 		return
 	}
-	conn.failed.Store(true)
-	c.status, c.detail = StatusError, err.Error()
-	c.failures++
-	failures := c.failures
-	c.mu.Unlock()
-	pause := c.retryPause(failures)
+	link.failed.Store(true)
+	core.status, core.detail = StatusError, err.Error()
+	core.failures++
+	failures := core.failures
+	core.mutex.Unlock()
+	pause := core.retryPause(failures)
 	if failures == 1 {
-		c.log.Printf("%s: %v; trying again in %v, then less often", conn.info.Name, err, pause)
+		core.log.Printf("%s: %v; trying again in %v, then less often", link.info.Name, err, pause)
 	}
-	c.notify()
+	core.notify()
 	// A camera that opens but refuses commands would otherwise be reopened as
 	// fast as it can fail. Plugging one in still rescans at once.
-	time.AfterFunc(pause, c.TriggerRescan)
+	time.AfterFunc(pause, core.TriggerRescan)
 }
 
 // retryPause is the wait after the given number of failures in a row.
-func (c *Core) retryPause(failures int) time.Duration {
-	first := c.opts.RetryDelay
+func (core *Core) retryPause(failures int) time.Duration {
+	first := core.options.RetryDelay
 	if first <= 0 {
 		first = time.Second
 	}
@@ -872,28 +872,28 @@ func (c *Core) retryPause(failures int) time.Duration {
 	return min(pause, longest)
 }
 
-func (c *Core) retrying() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.failures > 0
+func (core *Core) retrying() bool {
+	core.mutex.Lock()
+	defer core.mutex.Unlock()
+	return core.failures > 0
 }
 
 // deviceWorked ends a run of failures.
-func (c *Core) deviceWorked(conn *connection) {
-	c.mu.Lock()
-	recovered := c.failures > 0
-	c.failures = 0
-	c.mu.Unlock()
+func (core *Core) deviceWorked(link *connection) {
+	core.mutex.Lock()
+	recovered := core.failures > 0
+	core.failures = 0
+	core.mutex.Unlock()
 	if recovered {
-		c.log.Printf("%s: working again", conn.info.Name)
+		core.log.Printf("%s: working again", link.info.Name)
 	}
 }
 
 type request struct {
-	action hotkey.Action
-	mag    float64 // zoom actions
-	at     time.Time
-	quiet  bool
+	action        hotkey.Action
+	magnification float64 // zoom actions
+	pressedAt     time.Time
+	quiet         bool
 }
 
 // connection owns an open device and a worker that applies the most recent
@@ -904,9 +904,9 @@ type connection struct {
 	core     *Core
 	info     camera.DeviceInfo // as opened
 	id       camera.DeviceID   // as identified now; guarded by Core.mu
-	dev      camera.Device
+	device   camera.Device
 	cap      camera.ZoomCapability
-	mu       sync.Mutex
+	mutex    sync.Mutex
 	zoom     *request                   // pending zoom
 	features map[hotkey.Action]*request // pending feature toggles
 	wake     chan struct{}
@@ -916,111 +916,111 @@ type connection struct {
 	once     sync.Once
 }
 
-func newConnection(c *Core, dev camera.Device) *connection {
-	conn := &connection{
-		core:     c,
-		info:     dev.Info(),
-		id:       dev.Info().ID,
-		dev:      dev,
-		cap:      dev.Capability(),
+func newConnection(core *Core, device camera.Device) *connection {
+	link := &connection{
+		core:     core,
+		info:     device.Info(),
+		id:       device.Info().ID,
+		device:   device,
+		cap:      device.Capability(),
 		features: map[hotkey.Action]*request{},
 		wake:     make(chan struct{}, 1),
 		quit:     make(chan struct{}),
 		done:     make(chan struct{}),
 	}
-	go conn.run()
-	return conn
+	go link.work()
+	return link
 }
 
-func (cn *connection) submit(r request) {
-	cn.mu.Lock()
+func (link *connection) submit(wanted request) {
+	link.mutex.Lock()
 	var old *request
-	if r.action.IsZoom() {
-		old, cn.zoom = cn.zoom, &r
+	if wanted.action.IsZoom() {
+		old, link.zoom = link.zoom, &wanted
 	} else {
-		old, cn.features[r.action] = cn.features[r.action], &r
+		old, link.features[wanted.action] = link.features[wanted.action], &wanted
 	}
 	if old != nil {
-		cn.core.log.Printf("%s superseded by %s", old.action, r.action)
+		link.core.log.Printf("%s superseded by %s", old.action, wanted.action)
 	}
-	cn.mu.Unlock()
+	link.mutex.Unlock()
 	select {
-	case cn.wake <- struct{}{}:
+	case link.wake <- struct{}{}:
 	default: // the worker is already due to run
 	}
 }
 
-func (cn *connection) run() {
-	defer close(cn.done)
+func (link *connection) work() {
+	defer close(link.done)
 	for {
 		select {
-		case <-cn.quit:
+		case <-link.quit:
 			return
-		case <-cn.wake:
-			cn.mu.Lock()
-			z, fs := cn.zoom, cn.features
-			cn.zoom, cn.features = nil, map[hotkey.Action]*request{}
-			cn.mu.Unlock()
-			if z != nil {
-				cn.applyZoom(*z)
+		case <-link.wake:
+			link.mutex.Lock()
+			zoomTo, waiting := link.zoom, link.features
+			link.zoom, link.features = nil, map[hotkey.Action]*request{}
+			link.mutex.Unlock()
+			if zoomTo != nil {
+				link.applyZoom(*zoomTo)
 			}
-			for _, a := range hotkey.Actions { // a fixed order
-				if r := fs[a]; r != nil {
-					cn.applyFeature(*r)
+			for _, action := range hotkey.Actions { // a fixed order
+				if next := waiting[action]; next != nil {
+					link.applyFeature(*next)
 				}
 			}
 		}
 	}
 }
 
-func (cn *connection) applyZoom(r request) {
+func (link *connection) applyZoom(wanted request) {
 	start := time.Now()
-	if err := cn.dev.SetMagnification(r.mag); err != nil {
-		cn.core.deviceFailed(cn, fmt.Errorf("%s %.2fx failed: %w", r.action, r.mag, err))
+	if err := link.device.SetMagnification(wanted.magnification); err != nil {
+		link.core.deviceFailed(link, fmt.Errorf("%s %.2fx failed: %w", wanted.action, wanted.magnification, err))
 		return
 	}
-	cn.core.deviceWorked(cn)
-	if !r.quiet {
-		cn.core.log.Printf("%s %.2fx: queued %v, command %v", r.action, r.mag, start.Sub(r.at), time.Since(start))
+	link.core.deviceWorked(link)
+	if !wanted.quiet {
+		link.core.log.Printf("%s %.2fx: queued %v, command %v", wanted.action, wanted.magnification, start.Sub(wanted.pressedAt), time.Since(start))
 	}
 }
 
 // applyFeature toggles a camera feature (tracking from the camera's actual
 // current mode; gestures from their current bits). A failure is logged but
 // doesn't drop the camera: zoom may still work.
-func (cn *connection) applyFeature(r request) {
+func (link *connection) applyFeature(wanted request) {
 	var toggle func() (bool, error)
-	switch r.action {
+	switch wanted.action {
 	case hotkey.Tracking:
-		if tr, ok := cn.dev.(camera.Tracker); ok {
-			toggle = tr.ToggleTracking
+		if tracker, ok := link.device.(camera.Tracker); ok {
+			toggle = tracker.ToggleTracking
 		}
 	case hotkey.Gestures:
-		if gc, ok := cn.dev.(camera.GestureController); ok {
-			toggle = gc.ToggleGestures
+		if controller, ok := link.device.(camera.GestureController); ok {
+			toggle = controller.ToggleGestures
 		}
 	}
 	if toggle == nil {
-		cn.core.log.Printf("%s: not supported by %s", r.action, cn.info.Name)
+		link.core.log.Printf("%s: not supported by %s", wanted.action, link.info.Name)
 		return
 	}
 	start := time.Now()
 	on, err := toggle()
 	if err != nil {
-		cn.core.log.Printf("%s on %s: %v", r.action, cn.info.Name, err)
+		link.core.log.Printf("%s on %s: %v", wanted.action, link.info.Name, err)
 		return
 	}
 	state := "off"
 	if on {
 		state = "on"
 	}
-	cn.core.log.Printf("%s: now %s; queued %v, command %v", r.action, state, start.Sub(r.at), time.Since(start))
+	link.core.log.Printf("%s: now %s; queued %v, command %v", wanted.action, state, start.Sub(wanted.pressedAt), time.Since(start))
 }
 
-func (cn *connection) close() {
-	cn.once.Do(func() {
-		close(cn.quit)
-		<-cn.done
-		cn.dev.Close()
+func (link *connection) close() {
+	link.once.Do(func() {
+		close(link.quit)
+		<-link.done
+		link.device.Close()
 	})
 }

@@ -26,19 +26,19 @@ import (
 )
 
 func main() {
-	dev := flag.String("device", "", "device: list number ([0], [1], ...) or part of its name; default: the only camera with zoom")
-	set := flag.Int("set", -1, "raw zoom value to set")
+	wanted := flag.String("device", "", "device: list number ([0], [1], ...) or part of its name; default: the only camera with zoom")
+	setValue := flag.Int("set", -1, "raw zoom value to set")
 	cycle := flag.Int("cycle", 0, "alternate min/max this many times")
 	sweep := flag.Bool("sweep", false, "step through the range one step per second")
 	pause := flag.Duration("pause", 2*time.Second, "pause between cycle commands")
 	reopen := flag.Bool("reopen", false, "with -cycle: open and close the device for every command")
 	controls := flag.Bool("controls", false, "list advertised controls and read their values (read-only; macOS)")
 	tracking := flag.String("tracking", "", "Insta360: on or off; sets the camera's mode by read-modify-write (macOS)")
-	xu := flag.Bool("xu", false, "dump vendor extension unit controls: size, capabilities, current value (read-only; macOS)")
+	showVendor := flag.Bool("xu", false, "dump vendor extension unit controls: size, capabilities, current value (read-only; macOS)")
 	flag.Parse()
 
-	b := uvc.System()
-	nodes, err := b.Enumerate()
+	backend := uvc.System()
+	nodes, err := backend.Enumerate()
 	if err != nil {
 		fail(err)
 	}
@@ -46,155 +46,155 @@ func main() {
 		if *tracking != "on" && *tracking != "off" {
 			fail(fmt.Errorf("-tracking must be on or off"))
 		}
-		if err := setTracking(b, pick(b, nodes, *dev), *tracking == "on"); err != nil {
+		if err := setTracking(backend, pick(backend, nodes, *wanted), *tracking == "on"); err != nil {
 			fail(err)
 		}
 		return
 	}
-	if *controls || *xu {
-		for i, n := range nodes {
-			if *dev != "" && *dev != strconv.Itoa(i) && !strings.Contains(strings.ToLower(n.Name), strings.ToLower(*dev)) {
+	if *controls || *showVendor {
+		for i, node := range nodes {
+			if *wanted != "" && *wanted != strconv.Itoa(i) && !strings.Contains(strings.ToLower(node.Name), strings.ToLower(*wanted)) {
 				continue
 			}
-			if *xu {
-				showExtensionUnits(b, n)
+			if *showVendor {
+				showExtensionUnits(backend, node)
 			} else {
-				showControls(b, n)
+				showControls(backend, node)
 			}
 		}
 		return
 	}
-	if *set < 0 && *cycle == 0 && !*sweep {
-		listDevices(b, nodes)
+	if *setValue < 0 && *cycle == 0 && !*sweep {
+		listDevices(backend, nodes)
 		return
 	}
-	n := pick(b, nodes, *dev)
-	t0 := time.Now()
-	c, err := b.Open(n.Path)
+	node := pick(backend, nodes, *wanted)
+	openedAt := time.Now()
+	control, err := backend.Open(node.Path)
 	if err != nil {
 		fail(err)
 	}
-	fmt.Printf("opened %s in %v\n", n.Name, time.Since(t0))
-	r, err := c.ZoomRange()
+	fmt.Printf("opened %s in %v\n", node.Name, time.Since(openedAt))
+	limits, err := control.ZoomRange()
 	if err != nil {
 		fail(err)
 	}
-	fmt.Printf("range %+v\n", r)
+	fmt.Printf("range %+v\n", limits)
 	switch {
-	case *set >= 0:
-		timed(c, int32(*set))
+	case *setValue >= 0:
+		timed(control, int32(*setValue))
 	case *cycle > 0:
 		for i := 0; i < *cycle; i++ {
-			v := r.Max
+			value := limits.Max
 			if i%2 == 1 {
-				v = r.Min
+				value = limits.Min
 			}
 			if *reopen {
-				c.Close()
-				t := time.Now()
-				if c, err = b.Open(n.Path); err != nil {
+				control.Close()
+				started := time.Now()
+				if control, err = backend.Open(node.Path); err != nil {
 					fail(err)
 				}
-				fmt.Printf("  reopen %v\n", time.Since(t))
+				fmt.Printf("  reopen %v\n", time.Since(started))
 			}
-			timed(c, v)
+			timed(control, value)
 			time.Sleep(*pause)
 		}
-		timed(c, r.Min)
+		timed(control, limits.Min)
 	case *sweep:
-		step := r.Step
+		step := limits.Step
 		if step <= 0 {
 			step = 1
 		}
-		if n := (r.Max - r.Min) / step; n > 40 {
-			step = (r.Max - r.Min) / 40
+		if steps := (limits.Max - limits.Min) / step; steps > 40 {
+			step = (limits.Max - limits.Min) / 40
 		}
-		for v := r.Min; ; v += step {
-			if v > r.Max {
-				v = r.Max // always finish exactly at the maximum
+		for value := limits.Min; ; value += step {
+			if value > limits.Max {
+				value = limits.Max // always finish exactly at the maximum
 			}
-			timed(c, v)
+			timed(control, value)
 			time.Sleep(time.Second)
-			if v == r.Max {
+			if value == limits.Max {
 				break
 			}
 		}
-		timed(c, r.Min)
+		timed(control, limits.Min)
 	}
-	c.Close()
+	control.Close()
 }
 
-func listDevices(b uvc.Backend, nodes []uvc.Node) {
+func listDevices(backend uvc.Backend, nodes []uvc.Node) {
 	if len(nodes) == 0 {
 		fmt.Println("no video capture devices")
 	}
-	for i, n := range nodes {
-		fmt.Printf("[%d] %s\n    usb %s  stable %s\n    path %s\n", i, n.Name, n.USBID(), n.StableID, n.Path)
-		t0 := time.Now()
-		c, err := b.Open(n.Path)
+	for i, node := range nodes {
+		fmt.Printf("[%d] %s\n    usb %s  stable %s\n    path %s\n", i, node.Name, node.USBID(), node.StableID, node.Path)
+		started := time.Now()
+		control, err := backend.Open(node.Path)
 		if err != nil {
 			fmt.Printf("    open: %v\n", err)
 			continue
 		}
-		open := time.Since(t0)
-		r, err := c.ZoomRange()
+		open := time.Since(started)
+		limits, err := control.ZoomRange()
 		if err != nil {
 			fmt.Printf("    zoom: %v (open %v)\n", err, open)
 		} else {
-			cur, cerr := c.Zoom()
-			fmt.Printf("    zoom min %d max %d step %d default %d current %d (%v)  open %v\n", r.Min, r.Max, r.Step, r.Default, cur, cerr, open)
+			current, closeError := control.Zoom()
+			fmt.Printf("    zoom min %d max %d step %d default %d current %d (%v)  open %v\n", limits.Min, limits.Max, limits.Step, limits.Default, current, closeError, open)
 		}
-		c.Close()
+		control.Close()
 	}
 }
 
 // pick selects a device by index, by case-insensitive name fragment, or (when
-// sel is empty) the only device exposing a zoom control.
-func pick(b uvc.Backend, nodes []uvc.Node, sel string) uvc.Node {
-	if i, err := strconv.Atoi(sel); err == nil {
-		if i < 0 || i >= len(nodes) {
-			fail(fmt.Errorf("no device [%d]; run uvcprobe with no flags to list devices", i))
+// selection is empty) the only device exposing a zoom control.
+func pick(backend uvc.Backend, nodes []uvc.Node, selection string) uvc.Node {
+	if position, err := strconv.Atoi(selection); err == nil {
+		if position < 0 || position >= len(nodes) {
+			fail(fmt.Errorf("no device [%d]; run uvcprobe with no flags to list devices", position))
 		}
-		return nodes[i]
+		return nodes[position]
 	}
 	var matches []uvc.Node
-	for _, n := range nodes {
-		if sel != "" {
-			if strings.Contains(strings.ToLower(n.Name), strings.ToLower(sel)) {
-				matches = append(matches, n)
+	for _, node := range nodes {
+		if selection != "" {
+			if strings.Contains(strings.ToLower(node.Name), strings.ToLower(selection)) {
+				matches = append(matches, node)
 			}
 			continue
 		}
-		if c, err := b.Open(n.Path); err == nil {
-			if r, err := c.ZoomRange(); err == nil && r.Max > r.Min {
-				matches = append(matches, n)
+		if control, err := backend.Open(node.Path); err == nil {
+			if limits, err := control.ZoomRange(); err == nil && limits.Max > limits.Min {
+				matches = append(matches, node)
 			}
-			c.Close()
+			control.Close()
 		}
 	}
 	switch len(matches) {
 	case 1:
 		return matches[0]
 	case 0:
-		if sel == "" {
+		if selection == "" {
 			fail(fmt.Errorf("no camera with a zoom control found"))
 		}
-		fail(fmt.Errorf("no device name contains %q; run uvcprobe with no flags to list devices", sel))
+		fail(fmt.Errorf("no device name contains %q; run uvcprobe with no flags to list devices", selection))
 	}
 	var names []string
-	for _, m := range matches {
-		names = append(names, m.Name)
+	for _, match := range matches {
+		names = append(names, match.Name)
 	}
 	fail(fmt.Errorf("several devices match (%s); use -device with a list number", strings.Join(names, ", ")))
 	return uvc.Node{}
 }
 
-func timed(c uvc.Control, v int32) {
-	t := time.Now()
-	err := c.SetZoom(v)
-	d := time.Since(t)
-	got, gerr := c.Zoom()
-	fmt.Printf("  set %d in %v err=%v  readback %d (%v)\n", v, d, err, got, gerr)
+func timed(control uvc.Control, value int32) {
+	started := time.Now()
+	err := control.SetZoom(value)
+	delay := time.Since(started)
+	got, readError := control.Zoom()
+	fmt.Printf("  set %d in %v err=%v  readback %d (%v)\n", value, delay, err, got, readError)
 }
 
 func fail(err error) {

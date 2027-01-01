@@ -21,10 +21,10 @@ import (
 var version = "dev"
 
 func main() {
-	quit := flag.Bool("quit", false, "ask the running instance to quit, then exit")
+	askToQuit := flag.Bool("quit", false, "ask the running instance to quit, then exit")
 	loginStatus := flag.Bool("login-status", false, "print whether Punchline starts at login, then exit")
 	flag.Parse()
-	if *quit {
+	if *askToQuit {
 		if !desktop.RequestQuit() {
 			os.Exit(1)
 		}
@@ -45,48 +45,48 @@ func main() {
 	if err != nil {
 		fatal(err)
 	}
-	lf, err := eventlog.Open(filepath.Join(dir, product.ExeName+".log"), eventlog.DefaultMax)
+	logFile, err := eventlog.Open(filepath.Join(dir, product.ExeName+".log"), eventlog.DefaultMax)
 	if err != nil {
 		fatal(err)
 	}
-	defer lf.Close()
-	lg := log.New(lf, "", log.LstdFlags|log.Lmicroseconds)
+	defer logFile.Close()
+	logger := log.New(logFile, "", log.LstdFlags|log.Lmicroseconds)
 
-	shell, err := desktop.New(desktop.Config{Logger: lg, SettingsDir: dir})
+	shell, err := desktop.New(desktop.Config{Logger: logger, SettingsDir: dir})
 	if errors.Is(err, desktop.ErrAlreadyRunning) {
-		lg.Printf("second launch: already running")
+		logger.Printf("second launch: already running")
 		return
 	}
 	if err != nil {
-		lg.Printf("desktop: %v", err)
+		logger.Printf("desktop: %v", err)
 		fatal(err)
 	}
-	lg.Printf("%s %s starting", product.DisplayName, version)
+	logger.Printf("%s %s starting", product.DisplayName, version)
 
 	path := filepath.Join(dir, settings.FileName)
-	s, problems, err := settings.Load(path)
+	loaded, problems, err := settings.Load(path)
 	if err != nil {
 		problems = append(problems, "could not read settings: "+err.Error())
 	}
-	for _, p := range problems {
-		lg.Printf("settings: %s", p)
+	for _, problem := range problems {
+		logger.Printf("settings: %s", problem)
 	}
 
 	core := app.New(app.Options{
 		Adapters:     adapters(),
 		Registrar:    shell.Registrar(),
 		Store:        settings.FileStore(path),
-		Settings:     s,
-		Logger:       lg,
+		Settings:     loaded,
+		Logger:       logger,
 		OnChange:     shell.Changed,
 		PollInterval: 10 * time.Second,
 		Unsupported:  unsupportedCameras,
 	})
-	if err := shell.Run(core, problems); err != nil {
-		lg.Printf("desktop: %v", err)
+	if err := shell.RunUntilQuit(core, problems); err != nil {
+		logger.Printf("desktop: %v", err)
 		fatal(err)
 	}
-	lg.Printf("exited")
+	logger.Printf("exited")
 }
 
 func fatal(err error) {

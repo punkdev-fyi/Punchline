@@ -32,68 +32,68 @@ func launchAgentPath() (string, error) {
 // because only a person can change that switch.
 var systemRefusesLogin = loginItemRefused
 
-func startupState(exe string) StartupState {
-	st := StartupState{Available: true}
-	if isTemporary(exe) {
-		st.Available, st.Note = false, "unavailable from a temporary build"
+func startupState(executable string) StartupState {
+	state := StartupState{Available: true}
+	if isTemporary(executable) {
+		state.Available, state.Note = false, "unavailable from a temporary build"
 	}
-	if p, err := launchAgentPath(); err == nil {
-		if _, err := os.Stat(p); err == nil {
-			if systemRefusesLogin(p) {
-				st.Refused = true
-				if st.Note == "" {
-					st.Note = "turned off in System Settings"
+	if path, err := launchAgentPath(); err == nil {
+		if _, err := os.Stat(path); err == nil {
+			if systemRefusesLogin(path) {
+				state.Refused = true
+				if state.Note == "" {
+					state.Note = "turned off in System Settings"
 				}
 			} else {
-				st.Enabled = true
+				state.Enabled = true
 			}
 		}
 	}
-	return st
+	return state
 }
 
 // toggleStartup turns start at login on or off and returns the state that
 // results. While System Settings refuses it nothing is changed: only the user
 // can allow it again, and the launch agent is what System Settings lists.
-func toggleStartup(exe string) (StartupState, error) {
-	state := startupState(exe)
+func toggleStartup(executable string) (StartupState, error) {
+	state := startupState(executable)
 	if state.Refused {
 		return state, nil
 	}
-	if err := setStartup(exe, !state.Enabled); err != nil {
+	if err := setStartup(executable, !state.Enabled); err != nil {
 		return state, err
 	}
-	return startupState(exe), nil
+	return startupState(executable), nil
 }
 
-func setStartup(exe string, on bool) error {
-	p, err := launchAgentPath()
+func setStartup(executable string, on bool) error {
+	path, err := launchAgentPath()
 	if err != nil {
 		return err
 	}
 	if !on {
-		if err := os.Remove(p); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err
 		}
 		return nil
 	}
-	if isTemporary(exe) {
+	if isTemporary(executable) {
 		return errors.New("refusing to register a temporary build for startup")
 	}
-	if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
-	tmp := p + ".tmp"
-	if err := os.WriteFile(tmp, launchAgentPlist(exe), 0o644); err != nil {
+	temporary := path + ".tmp"
+	if err := os.WriteFile(temporary, launchAgentPlist(executable), 0o644); err != nil {
 		return err
 	}
-	return os.Rename(tmp, p)
+	return os.Rename(temporary, path)
 }
 
 // launchAgentPlist must stay in step with scripts/macos/punchline.sh.
-func launchAgentPlist(exe string) []byte {
-	var esc bytes.Buffer
-	xml.EscapeText(&esc, []byte(exe))
+func launchAgentPlist(executable string) []byte {
+	var escaped bytes.Buffer
+	xml.EscapeText(&escaped, []byte(executable))
 	return []byte(`<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -102,7 +102,7 @@ func launchAgentPlist(exe string) []byte {
 	<string>` + product.BundleID + `</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>` + esc.String() + `</string>
+		<string>` + escaped.String() + `</string>
 	</array>
 	<key>RunAtLoad</key>
 	<true/>
@@ -115,26 +115,26 @@ func launchAgentPlist(exe string) []byte {
 `)
 }
 
-// isTemporary reports whether exe lives somewhere that will be deleted, such
+// isTemporary reports whether executable lives somewhere that will be deleted, such
 // as a `go run` build folder. Startup must never point there.
-func isTemporary(exe string) bool {
+func isTemporary(executable string) bool {
 	// Compare both the literal and the symlink-resolved forms: /tmp is a
 	// link to /private/tmp, and a path that no longer exists can't be
 	// resolved.
-	forms := func(p string) []string {
-		out := []string{filepath.Clean(p)}
-		if r, err := filepath.EvalSymlinks(p); err == nil {
-			out = append(out, filepath.Clean(r))
+	forms := func(path string) []string {
+		paths := []string{filepath.Clean(path)}
+		if resolved, err := filepath.EvalSymlinks(path); err == nil {
+			paths = append(paths, filepath.Clean(resolved))
 		}
-		return out
+		return paths
 	}
-	for _, e := range forms(exe) {
-		if strings.Contains(e, "/go-build") {
+	for _, form := range forms(executable) {
+		if strings.Contains(form, "/go-build") {
 			return true
 		}
 		for _, dir := range []string{os.TempDir(), "/tmp", "/private/tmp", "/var/tmp"} {
-			for _, d := range forms(dir) {
-				if strings.HasPrefix(e, d+"/") {
+			for _, folder := range forms(dir) {
+				if strings.HasPrefix(form, folder+"/") {
 					return true
 				}
 			}

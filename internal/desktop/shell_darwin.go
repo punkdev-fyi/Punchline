@@ -57,20 +57,20 @@ const (
 
 // Shell is the macOS desktop integration.
 type Shell struct {
-	cfg  Config
-	log  *log.Logger
-	exe  string
-	lock *os.File
-	hk   *hotkeyTable
-	reg  *macRegistrar
-	rb   *rebinder // set in Run
-	core *app.Core
+	config     Config
+	log        *log.Logger
+	executable string
+	lock       *os.File
+	hotkeys    *hotkeyTable
+	registrar  *macRegistrar
+	rebind     *rebinder // set in RunUntilQuit
+	core       *app.Core
 
 	midi      *midi.Client
 	midiState MIDIState // main thread
 
-	cmds   []Command
-	notice string // shown in the menu until the next menu action
+	commands []Command
+	notice   string // shown in the menu until the next menu action
 
 	usbGen int
 
@@ -94,106 +94,106 @@ func tryLock(dir string) (*os.File, bool, error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, false, err
 	}
-	f, err := os.OpenFile(lockPath(dir), os.O_RDWR|os.O_CREATE, 0o600)
+	file, err := os.OpenFile(lockPath(dir), os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, false, err
 	}
-	if err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		f.Close()
+	if err := syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		file.Close()
 		if err == syscall.EWOULDBLOCK {
 			return nil, true, nil
 		}
 		return nil, false, err
 	}
-	f.Truncate(0)
-	f.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
-	return f, false, nil
+	file.Truncate(0)
+	file.WriteAt([]byte(strconv.Itoa(os.Getpid())+"\n"), 0)
+	return file, false, nil
 }
 
-// signalRunning sends sig to the instance holding the lock in dir.
+// signalRunning sends signal to the instance holding the lock in dir.
 // Signals rather than distributed notifications: they need no window
 // server session and work from any shell or launchd.
-func signalRunning(dir string, sig syscall.Signal) bool {
-	b, err := os.ReadFile(lockPath(dir))
+func signalRunning(dir string, signal syscall.Signal) bool {
+	content, err := os.ReadFile(lockPath(dir))
 	if err != nil {
 		return false
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(b)))
-	if err != nil || pid <= 0 || pid == os.Getpid() {
+	processID, err := strconv.Atoi(strings.TrimSpace(string(content)))
+	if err != nil || processID <= 0 || processID == os.Getpid() {
 		return false
 	}
-	return syscall.Kill(pid, sig) == nil
+	return syscall.Kill(processID, signal) == nil
 }
 
 // New claims the single-instance lock and sets up the menu bar item. A
 // second launch opens the running instance's menu and returns
 // ErrAlreadyRunning.
-func New(cfg Config) (*Shell, error) {
-	cfg.defaults()
-	f, held, err := tryLock(cfg.SettingsDir)
+func New(config Config) (*Shell, error) {
+	config.defaults()
+	file, held, err := tryLock(config.SettingsDir)
 	if err != nil {
 		return nil, fmt.Errorf("single-instance lock: %w", err)
 	}
 	if held {
-		signalRunning(cfg.SettingsDir, syscall.SIGUSR1) // opens its menu
+		signalRunning(config.SettingsDir, syscall.SIGUSR1) // opens its menu
 		return nil, ErrAlreadyRunning
 	}
-	s := &Shell{cfg: cfg, log: cfg.Logger, lock: f, timers: map[int]func(){}}
-	if exe, err := os.Executable(); err == nil {
-		s.exe = exe
+	running := &Shell{config: config, log: config.Logger, lock: file, timers: map[int]func(){}}
+	if executable, err := os.Executable(); err == nil {
+		running.executable = executable
 	}
-	s.hk = newHotkeyTable(carbonHotkeys{}, 1<<31)
-	s.reg = &macRegistrar{s: s}
-	shell = s
+	running.hotkeys = newHotkeyTable(carbonHotkeys{}, 1<<31)
+	running.registrar = &macRegistrar{shell: running}
+	shell = running
 	C.pl_app_init()
-	return s, nil
+	return running, nil
 }
 
 // Registrar returns the OS hotkey registrar for the core.
-func (s *Shell) Registrar() app.Registrar { return s.reg }
+func (shell *Shell) Registrar() app.Registrar { return shell.registrar }
 
 // Changed may be called from any goroutine when core state changes.
-func (s *Shell) Changed() {
-	s.onMain(func() {
-		if s.core != nil {
-			s.core.SyncHotkeys() // e.g. the selected camera gained or lost a halfway level
+func (shell *Shell) Changed() {
+	shell.onMain(func() {
+		if shell.core != nil {
+			shell.core.SyncHotkeys() // e.g. the selected camera gained or lost a halfway level
 		}
-		s.updateIcon()
+		shell.updateIcon()
 	}, false)
 }
 
-// Run shows the menu bar item, starts the core and runs the Cocoa event loop
+// RunUntilQuit shows the menu bar item, starts the core and runs the Cocoa event loop
 // until Quit.
-func (s *Shell) Run(core *app.Core, notices []string) error {
-	s.core = core
-	s.rb = &rebinder{core: core, ui: panelUI{s}, log: s.log}
-	s.updateIcon()
+func (shell *Shell) RunUntilQuit(core *app.Core, notices []string) error {
+	shell.core = core
+	shell.rebind = &rebinder{core: core, prompts: panelUI{shell}, log: shell.log}
+	shell.updateIcon()
 	C.pl_watch_usb()
 	if err := core.Start(); err != nil {
-		s.log.Printf("notice: hotkey problem: %v", err) // the menu shows it too
+		shell.log.Printf("notice: hotkey problem: %v", err) // the menu shows it too
 	}
-	s.startMIDI()
+	shell.startMIDI()
 	if len(notices) > 0 {
-		s.setNotice("Settings: " + strings.Join(notices, "; "))
+		shell.setNotice("Settings: " + strings.Join(notices, "; "))
 	}
-	sig := make(chan os.Signal, 4)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGUSR1)
+	signals := make(chan os.Signal, 4)
+	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP, syscall.SIGUSR1)
 	go func() {
-		for v := range sig {
-			if v == syscall.SIGUSR1 {
-				s.onMain(func() { C.pl_open_menu() }, false)
+		for received := range signals {
+			if received == syscall.SIGUSR1 {
+				shell.onMain(func() { C.pl_open_menu() }, false)
 				continue
 			}
-			s.log.Printf("signal %v", v)
-			s.onMain(s.quit, false)
+			shell.log.Printf("signal %v", received)
+			shell.onMain(shell.quit, false)
 			return
 		}
 	}()
-	s.log.Printf("running; exe %s", s.exe)
+	shell.log.Printf("running; exe %s", shell.executable)
 	C.pl_app_run()
-	signal.Stop(sig)
-	s.shutdown()
-	s.release()
+	signal.Stop(signals)
+	shell.shutdown()
+	shell.release()
 	return nil
 }
 
@@ -211,77 +211,77 @@ func RequestQuit() bool {
 	if err != nil {
 		return false
 	}
-	f, held, err := tryLock(dir)
+	file, held, err := tryLock(dir)
 	if err != nil {
 		return false
 	}
 	if !held {
-		f.Close()
+		file.Close()
 		return false
 	}
 	return signalRunning(dir, syscall.SIGTERM)
 }
 
-func (s *Shell) quit() {
-	s.log.Printf("quit requested")
-	s.shutdown()
+func (shell *Shell) quit() {
+	shell.log.Printf("quit requested")
+	shell.shutdown()
 	C.pl_app_stop()
 }
 
-func (s *Shell) shutdown() {
-	if s.shutdownDone {
+func (shell *Shell) shutdown() {
+	if shell.shutdownDone {
 		return
 	}
-	s.shutdownDone = true
-	s.stopCapture()
-	if s.midi != nil {
-		s.midi.Close()
-		s.midi = nil
+	shell.shutdownDone = true
+	shell.stopCapture()
+	if shell.midi != nil {
+		shell.midi.Close()
+		shell.midi = nil
 	}
-	if s.core != nil {
-		s.core.Shutdown()
+	if shell.core != nil {
+		shell.core.Shutdown()
 	}
 }
 
-func (s *Shell) release() {
-	if s.lock != nil {
-		s.lock.Close()
-		s.lock = nil
+func (shell *Shell) release() {
+	if shell.lock != nil {
+		shell.lock.Close()
+		shell.lock = nil
 	}
 }
 
 // main-thread plumbing
 
-func (s *Shell) onMain(f func(), wait bool) {
-	h := cgo.NewHandle(f)
-	w := C.int(0)
+func (shell *Shell) onMain(action func(), wait bool) {
+	callback := cgo.NewHandle(action)
+	nativeWait := C.int(0)
 	if wait {
-		w = 1
+		nativeWait = 1
 	}
-	C.pl_dispatch_main(C.uintptr_t(h), w)
+	C.pl_dispatch_main(C.uintptr_t(callback), nativeWait)
 }
 
-// after runs f on the main thread after d. Call on the main thread.
-func (s *Shell) after(d time.Duration, f func()) {
-	s.nextTimer++
-	s.timers[s.nextTimer] = f
-	C.pl_after(C.double(d.Seconds()), C.int(s.nextTimer))
+// after runs action on the main thread after delay. Call on the main thread.
+func (shell *Shell) after(delay time.Duration, action func()) {
+	shell.nextTimer++
+	shell.timers[shell.nextTimer] = action
+	C.pl_after(C.double(delay.Seconds()), C.int(shell.nextTimer))
 }
 
 // guard logs a panic from a native callback instead of crashing the app.
 func guard(where string) {
-	if r := recover(); r != nil && shell != nil {
-		shell.log.Printf("panic in %s: %v\n%s", where, r, debug.Stack())
+	if failure := recover(); failure != nil && shell != nil {
+		shell.log.Printf("panic in %s: %v\n%s", where, failure, debug.Stack())
 	}
 }
 
 //export goMainCall
-func goMainCall(h C.uintptr_t) {
+func goMainCall(handleValue C.uintptr_t) {
 	defer guard("main-thread call")
-	hd := cgo.Handle(h)
-	f := hd.Value().(func())
-	hd.Delete()
-	f()
+	callback := cgo.Handle(handleValue)
+	action := callback.Value().(func())
+	callback.Delete()
+	action()
 }
 
 //export goTimer
@@ -290,10 +290,10 @@ func goTimer(token C.int) {
 	if shell == nil {
 		return
 	}
-	f, ok := shell.timers[int(token)]
+	action, ok := shell.timers[int(token)]
 	delete(shell.timers, int(token))
 	if ok {
-		f()
+		action()
 	}
 }
 
@@ -309,101 +309,101 @@ func goTerminate() {
 //export goUSBChanged
 func goUSBChanged() {
 	defer guard("usb change")
-	s := shell
-	if s == nil || s.core == nil {
+	running := shell
+	if running == nil || running.core == nil {
 		return
 	}
-	s.usbGen++
-	g := s.usbGen
-	s.after(deviceDebounce, func() {
-		if g == s.usbGen && s.core != nil {
-			s.core.TriggerRescan()
+	running.usbGen++
+	generation := running.usbGen
+	running.after(deviceDebounce, func() {
+		if generation == running.usbGen && running.core != nil {
+			running.core.TriggerRescan()
 		}
 	})
 }
 
 // menu bar item
 
-func (s *Shell) snapshot() app.Snapshot {
-	if s.core == nil {
+func (shell *Shell) snapshot() app.Snapshot {
+	if shell.core == nil {
 		return app.Snapshot{Bindings: hotkey.DefaultBindings()}
 	}
-	return s.core.Snapshot()
+	return shell.core.Snapshot()
 }
 
-func styleFor(sn app.Snapshot) icon.Style {
-	if Armed(sn) {
+func styleFor(snapshot app.Snapshot) icon.Style {
+	if Armed(snapshot) {
 		return icon.Active
 	}
 	return icon.Inactive
 }
 
-func (s *Shell) updateIcon() {
-	sn := s.snapshot()
-	st, tip := styleFor(sn), hoverText(sn, 0) // macOS has no limit
-	if s.iconSet && st == s.lastStyle && tip == s.lastTip {
+func (shell *Shell) updateIcon() {
+	snapshot := shell.snapshot()
+	style, hover := styleFor(snapshot), hoverText(snapshot, 0) // macOS has no limit
+	if shell.iconSet && style == shell.lastStyle && hover == shell.lastTip {
 		return
 	}
-	px := iconPoints * iconScale
-	rgba := toRGBAPremultiplied(icon.Render(px, st))
-	ctip := C.CString(tip)
-	defer C.free(unsafe.Pointer(ctip))
-	C.pl_set_icon(unsafe.Pointer(&rgba[0]), C.int(px), C.double(iconPoints), ctip)
-	s.iconSet, s.lastStyle, s.lastTip = true, st, tip
+	side := iconPoints * iconScale
+	pixels := toRGBAPremultiplied(icon.Render(side, style))
+	nativeText := C.CString(hover)
+	defer C.free(unsafe.Pointer(nativeText))
+	C.pl_set_icon(unsafe.Pointer(&pixels[0]), C.int(side), C.double(iconPoints), nativeText)
+	shell.iconSet, shell.lastStyle, shell.lastTip = true, style, hover
 }
 
 // toRGBAPremultiplied converts icon.Render's straight-alpha BGRA to the
 // premultiplied RGBA an NSBitmapImageRep expects by default.
-func toRGBAPremultiplied(bgra []byte) []byte {
-	out := make([]byte, len(bgra))
-	for i := 0; i+3 < len(bgra); i += 4 {
-		a := uint32(bgra[i+3])
-		out[i+0] = byte(uint32(bgra[i+2]) * a / 255)
-		out[i+1] = byte(uint32(bgra[i+1]) * a / 255)
-		out[i+2] = byte(uint32(bgra[i+0]) * a / 255)
-		out[i+3] = byte(a)
+func toRGBAPremultiplied(source []byte) []byte {
+	pixels := make([]byte, len(source))
+	for i := 0; i+3 < len(source); i += 4 {
+		alpha := uint32(source[i+3])
+		pixels[i+0] = byte(uint32(source[i+2]) * alpha / 255)
+		pixels[i+1] = byte(uint32(source[i+1]) * alpha / 255)
+		pixels[i+2] = byte(uint32(source[i+0]) * alpha / 255)
+		pixels[i+3] = byte(alpha)
 	}
-	return out
+	return pixels
 }
 
-func (s *Shell) setNotice(n string) {
-	s.notice = n
-	s.log.Printf("notice: %s", n)
+func (shell *Shell) setNotice(text string) {
+	shell.notice = text
+	shell.log.Printf("notice: %s", text)
 }
 
 //export goBuildMenu
 func goBuildMenu(menu unsafe.Pointer) {
 	defer guard("menu")
-	s := shell
-	if s == nil || s.core == nil {
+	running := shell
+	if running == nil || running.core == nil {
 		return
 	}
-	items := BuildMenu(s.core.Snapshot(), startupState(s.exe), PermissionState{}, s.midiState)
-	if s.notice != "" && len(items) >= 2 {
-		items = append(items[:2], append([]Item{label(truncate(s.notice, 90))}, items[2:]...)...)
+	items := BuildMenu(running.core.Snapshot(), startupState(running.executable), PermissionState{}, running.midiState)
+	if running.notice != "" && len(items) >= 2 {
+		items = append(items[:2], append([]Entry{label(truncate(running.notice, 90))}, items[2:]...)...)
 	}
-	s.cmds = s.cmds[:0]
-	s.addItems(menu, items)
+	running.commands = running.commands[:0]
+	running.addItems(menu, items)
 }
 
-func (s *Shell) addItems(menu unsafe.Pointer, items []Item) {
-	b := func(v bool) C.int {
-		if v {
+func (shell *Shell) addItems(menu unsafe.Pointer, items []Entry) {
+	nativeBool := func(value bool) C.int {
+		if value {
 			return 1
 		}
 		return 0
 	}
-	for _, it := range items {
+	for _, entry := range items {
 		tag := 0
-		if it.Kind == KindCommand {
-			s.cmds = append(s.cmds, it.Cmd)
-			tag = len(s.cmds)
+		if entry.Kind == KindCommand {
+			shell.commands = append(shell.commands, entry.Command)
+			tag = len(shell.commands)
 		}
-		text := C.CString(it.Text)
-		sub := C.pl_menu_add(menu, C.int(it.Kind), text, b(it.Checked), b(it.Disabled), C.int(tag))
+		text := C.CString(entry.Text)
+		submenu := C.pl_menu_add(menu, C.int(entry.Kind), text, nativeBool(entry.Checked), nativeBool(entry.Disabled), C.int(tag))
 		C.free(unsafe.Pointer(text))
-		if it.Kind == KindSubmenu && sub != nil {
-			s.addItems(sub, it.Children)
+		if entry.Kind == KindSubmenu && submenu != nil {
+			shell.addItems(submenu, entry.Children)
 		}
 	}
 }
@@ -411,44 +411,44 @@ func (s *Shell) addItems(menu unsafe.Pointer, items []Item) {
 //export goMenuAction
 func goMenuAction(tag C.int) {
 	defer guard("menu action")
-	s := shell
-	if s == nil || s.core == nil || int(tag) < 1 || int(tag) > len(s.cmds) {
+	running := shell
+	if running == nil || running.core == nil || int(tag) < 1 || int(tag) > len(running.commands) {
 		return
 	}
-	s.notice = ""
-	s.run(s.cmds[tag-1])
+	running.notice = ""
+	running.perform(running.commands[tag-1])
 }
 
-func (s *Shell) run(c Command) {
-	switch c.Kind {
-	case CmdToggleHotkeys:
-		if err := s.core.SetEnabled(!s.core.Snapshot().Enabled); err != nil {
-			s.setNotice("Hotkey problem: " + err.Error())
+func (shell *Shell) perform(command Command) {
+	switch command.Kind {
+	case CommandToggleHotkeys:
+		if err := shell.core.SetEnabled(!shell.core.Snapshot().Enabled); err != nil {
+			shell.setNotice("Hotkey problem: " + err.Error())
 		}
-	case CmdRebind:
-		s.rb.Start(c.Action)
-	case CmdSelectCamera:
-		s.core.SelectCamera(c.Camera)
-	case CmdToggleStartup:
-		state, err := toggleStartup(s.exe)
+	case CommandRebind:
+		shell.rebind.Start(command.Action)
+	case CommandSelectCamera:
+		shell.core.SelectCamera(command.Camera)
+	case CommandToggleStartup:
+		state, err := toggleStartup(shell.executable)
 		if err != nil {
-			s.setNotice("Start at Login: could not change: " + err.Error())
+			shell.setNotice("Start at Login: could not change: " + err.Error())
 			break
 		}
-		s.log.Printf("start at login: %v (%s)", state, s.exe)
+		shell.log.Printf("start at login: %v (%s)", state, shell.executable)
 		if state.Refused {
-			s.setNotice("Turn Punchline on under Login Items to start at login")
+			shell.setNotice("Turn Punchline on under Login Items to start at login")
 			C.pl_open_login_items()
 		}
-	case CmdOpenFolder:
-		p := C.CString(s.cfg.SettingsDir)
-		C.pl_open_path(p)
-		C.free(unsafe.Pointer(p))
-	case CmdQuit:
-		s.quit()
+	case CommandOpenFolder:
+		nativePath := C.CString(shell.config.SettingsDir)
+		C.pl_open_path(nativePath)
+		C.free(unsafe.Pointer(nativePath))
+	case CommandQuit:
+		shell.quit()
 		return
 	}
-	s.updateIcon()
+	shell.updateIcon()
 }
 
 // rebind capture
@@ -456,60 +456,60 @@ func (s *Shell) run(c Command) {
 // The shared rebinder (rebind.go) runs the flow; the native half is a
 // temporary panel that becomes key and swallows the next key down.
 
-type panelUI struct{ s *Shell }
+type panelUI struct{ shell *Shell }
 
-func (u panelUI) Prompt(title, text string) error {
-	t, x := C.CString(title), C.CString(text)
-	C.pl_capture_show(t, x)
-	C.free(unsafe.Pointer(t))
-	C.free(unsafe.Pointer(x))
+func (prompts panelUI) Prompt(title, text string) error {
+	nativeTitle, nativeText := C.CString(title), C.CString(text)
+	C.pl_capture_show(nativeTitle, nativeText)
+	C.free(unsafe.Pointer(nativeTitle))
+	C.free(unsafe.Pointer(nativeText))
 	return nil
 }
 
 // Result shows the outcome in the panel, then closes it unless another
 // rebind has started meanwhile.
-func (u panelUI) Result(title, text string, warn bool) {
-	x := C.CString(text)
-	C.pl_capture_text(x)
-	C.free(unsafe.Pointer(x))
-	g := u.s.rb.gen
-	u.s.after(resultLinger, func() {
-		if !u.s.rb.Active() && u.s.rb.gen == g {
+func (prompts panelUI) Result(title, text string, warn bool) {
+	nativeText := C.CString(text)
+	C.pl_capture_text(nativeText)
+	C.free(unsafe.Pointer(nativeText))
+	generation := prompts.shell.rebind.generation
+	prompts.shell.after(resultLinger, func() {
+		if !prompts.shell.rebind.Active() && prompts.shell.rebind.generation == generation {
 			C.pl_capture_close()
 		}
 	})
-	u.s.updateIcon()
+	prompts.shell.updateIcon()
 }
 
-func (u panelUI) After(d time.Duration, f func()) { u.s.after(d, f) }
+func (prompts panelUI) After(delay time.Duration, action func()) { prompts.shell.after(delay, action) }
 
 //export goCaptureKey
 func goCaptureKey(code C.ushort) {
 	defer guard("capture")
-	s := shell
-	if s == nil || s.rb == nil {
+	running := shell
+	if running == nil || running.rebind == nil {
 		return
 	}
-	c := uint16(code)
-	if c == kvkEscape {
-		s.rb.Captured(hotkey.Cancel, true, uint32(c))
+	captured := uint16(code)
+	if captured == kvkEscape {
+		running.rebind.Captured(hotkey.Cancel, true, uint32(captured))
 		return
 	}
-	k, ok := keyByCode[c]
-	s.rb.Captured(k, ok, uint32(c))
+	key, ok := keyByCode[captured]
+	running.rebind.Captured(key, ok, uint32(captured))
 }
 
 //export goCaptureCancel
 func goCaptureCancel() {
 	defer guard("capture cancel")
-	if s := shell; s != nil && s.rb != nil && s.rb.Abort("panel closed or lost focus") {
+	if running := shell; running != nil && running.rebind != nil && running.rebind.Abort("panel closed or lost focus") {
 		C.pl_capture_close()
 	}
 }
 
-func (s *Shell) stopCapture() {
-	if s.rb != nil {
-		s.rb.Abort("shutdown")
+func (shell *Shell) stopCapture() {
+	if shell.rebind != nil {
+		shell.rebind.Abort("shutdown")
 	}
 	C.pl_capture_close()
 }
@@ -519,46 +519,46 @@ func (s *Shell) stopCapture() {
 // carbonHotkeys registers Carbon hot keys (main thread only).
 type carbonHotkeys struct{}
 
-func (carbonHotkeys) register(k hotkey.Key, id uint32) (any, error) {
-	code, ok := codeByKey[k]
+func (carbonHotkeys) register(key hotkey.Key, id uint32) (any, error) {
+	code, ok := codeByKey[key]
 	if !ok {
-		return nil, fmt.Errorf("%s is not available on macOS: %w", k, hotkey.ErrUnsupportedKey)
+		return nil, fmt.Errorf("%s is not available on macOS: %w", key, hotkey.ErrUnsupportedKey)
 	}
-	var ref unsafe.Pointer
-	switch st := C.pl_hotkey_register(C.int(code), C.uint32_t(id), &ref); {
-	case st == osStatusHotKeyExists:
-		return nil, fmt.Errorf("%s is held by another application: %w", k, hotkey.ErrUnavailable)
-	case st != 0:
-		return nil, fmt.Errorf("%s: RegisterEventHotKey failed (OSStatus %d): %w", k, int(st), hotkey.ErrUnavailable)
+	var reference unsafe.Pointer
+	switch status := C.pl_hotkey_register(C.int(code), C.uint32_t(id), &reference); {
+	case status == osStatusHotKeyExists:
+		return nil, fmt.Errorf("%s is held by another application: %w", key, hotkey.ErrUnavailable)
+	case status != 0:
+		return nil, fmt.Errorf("%s: RegisterEventHotKey failed (OSStatus %d): %w", key, int(status), hotkey.ErrUnavailable)
 	}
-	return ref, nil
+	return reference, nil
 }
 
-func (carbonHotkeys) unregister(h any) {
-	if ref, ok := h.(unsafe.Pointer); ok {
-		C.pl_hotkey_unregister(ref)
+func (carbonHotkeys) unregister(registration any) {
+	if reference, ok := registration.(unsafe.Pointer); ok {
+		C.pl_hotkey_unregister(reference)
 	}
 }
 
 // macRegistrar is the core's Registrar: the shared table, always on the main
 // thread.
-type macRegistrar struct{ s *Shell }
+type macRegistrar struct{ shell *Shell }
 
-func (r *macRegistrar) Register(a hotkey.Action, k hotkey.Key) error {
+func (registrar *macRegistrar) Register(action hotkey.Action, key hotkey.Key) error {
 	var err error
-	r.s.onMain(func() { err = r.s.hk.Register(a, k) }, true)
+	registrar.shell.onMain(func() { err = registrar.shell.hotkeys.Register(action, key) }, true)
 	return err
 }
 
-func (r *macRegistrar) Unregister(a hotkey.Action) {
-	r.s.onMain(func() { r.s.hk.Unregister(a) }, true)
+func (registrar *macRegistrar) Unregister(action hotkey.Action) {
+	registrar.shell.onMain(func() { registrar.shell.hotkeys.Unregister(action) }, true)
 }
 
 //export goHotkey
 func goHotkey(id C.uint32_t) {
 	defer guard("hotkey")
-	if s := shell; s != nil && s.core != nil && s.rb != nil {
-		dispatchHotkey(s.hk, s.rb, s.core, uint32(id))
+	if running := shell; running != nil && running.core != nil && running.rebind != nil {
+		dispatchHotkey(running.hotkeys, running.rebind, running.core, uint32(id))
 	}
 }
 
@@ -578,28 +578,28 @@ func ReportStartFailure(failure error) {
 // Central or a DAW keeps working). Opened on the main thread so source
 // changes arrive on its run loop. A failure is shown in the menu; keys keep
 // working.
-func (s *Shell) startMIDI() {
-	s.midiState.Supported = true
+func (shell *Shell) startMIDI() {
+	shell.midiState.Supported = true
 	router := midiRouter{
-		core:   s.core,
-		onUI:   func(f func()) { s.onMain(f, false) },
-		rebind: func(k hotkey.Key) { s.rb.Captured(k, true, 0) },
+		core:   shell.core,
+		onUI:   func(action func()) { shell.onMain(action, false) },
+		rebind: func(key hotkey.Key) { shell.rebind.Captured(key, true, 0) },
 	}
-	c, err := midi.Open(router.Event, func(ss []midi.Source) {
-		s.onMain(func() { s.setMIDISources(ss) }, false)
+	client, err := midi.Open(router.Event, func(sources []midi.Source) {
+		shell.onMain(func() { shell.setMIDISources(sources) }, false)
 	})
 	if err != nil {
-		s.midiState.Err = err.Error()
-		s.log.Printf("MIDI: %v", err)
+		shell.midiState.Fault = err.Error()
+		shell.log.Printf("MIDI: %v", err)
 		return
 	}
-	s.midi = c
-	s.rb.midi = true
-	s.setMIDISources(c.Sources())
+	shell.midi = client
+	shell.rebind.midi = true
+	shell.setMIDISources(client.Sources())
 }
 
-func (s *Shell) setMIDISources(ss []midi.Source) {
-	names := midiInputNames(ss)
-	s.midiState.Sources = names
-	s.log.Printf("MIDI inputs: %v", names)
+func (shell *Shell) setMIDISources(sources []midi.Source) {
+	names := midiInputNames(sources)
+	shell.midiState.Sources = names
+	shell.log.Printf("MIDI inputs: %v", names)
 }

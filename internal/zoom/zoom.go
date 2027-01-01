@@ -10,56 +10,56 @@ type Range struct {
 }
 
 // Valid reports whether the range describes a usable zoom control.
-func (r Range) Valid() bool { return r.Max > r.Min }
+func (limits Range) Valid() bool { return limits.Max > limits.Min }
 
-// Clamp limits mag to [1, maxMag]. A maxMag below 1 is treated as 1.
-func Clamp(mag, maxMag float64) float64 {
-	if maxMag < 1 || math.IsNaN(maxMag) {
-		maxMag = 1
+// Clamp limits magnification to [1, maxMagnification]. A maximum below 1 is treated as 1.
+func Clamp(magnification, maxMagnification float64) float64 {
+	if maxMagnification < 1 || math.IsNaN(maxMagnification) {
+		maxMagnification = 1
 	}
-	if math.IsNaN(mag) || mag < 1 {
+	if math.IsNaN(magnification) || magnification < 1 {
 		return 1
 	}
-	if mag > maxMag {
-		return maxMag
+	if magnification > maxMagnification {
+		return maxMagnification
 	}
-	return mag
+	return magnification
 }
 
-// ToRaw maps mag (1 = Min, maxMag = Max) linearly onto r, aligned to Step
+// ToRaw maps magnification (1 = Min, maxMagnification = Max) linearly onto limits, aligned to Step
 // from Min and clamped to the range.
-func ToRaw(mag, maxMag float64, r Range) int32 {
-	if !r.Valid() || maxMag <= 1 {
-		return r.Min
+func ToRaw(magnification, maxMagnification float64, limits Range) int32 {
+	if !limits.Valid() || maxMagnification <= 1 {
+		return limits.Min
 	}
-	mag = Clamp(mag, maxMag)
-	span := float64(r.Max - r.Min)
-	raw := float64(r.Min) + (mag-1)/(maxMag-1)*span
-	step := float64(r.Step)
+	magnification = Clamp(magnification, maxMagnification)
+	span := float64(limits.Max - limits.Min)
+	raw := float64(limits.Min) + (magnification-1)/(maxMagnification-1)*span
+	step := float64(limits.Step)
 	if step > 0 {
-		raw = float64(r.Min) + math.Round((raw-float64(r.Min))/step)*step
+		raw = float64(limits.Min) + math.Round((raw-float64(limits.Min))/step)*step
 	} else {
 		raw = math.Round(raw)
 	}
-	if raw > float64(r.Max) {
-		raw = float64(r.Max)
+	if raw > float64(limits.Max) {
+		raw = float64(limits.Max)
 	}
-	if raw < float64(r.Min) {
-		raw = float64(r.Min)
+	if raw < float64(limits.Min) {
+		raw = float64(limits.Min)
 	}
 	return int32(raw)
 }
 
 // FromRaw is the inverse of ToRaw.
-func FromRaw(raw int32, maxMag float64, r Range) float64 {
-	if !r.Valid() || maxMag <= 1 {
+func FromRaw(raw int32, maxMagnification float64, limits Range) float64 {
+	if !limits.Valid() || maxMagnification <= 1 {
 		return 1
 	}
-	if raw < r.Min {
-		raw = r.Min
+	if raw < limits.Min {
+		raw = limits.Min
 	}
-	if raw > r.Max {
-		raw = r.Max
+	if raw > limits.Max {
+		raw = limits.Max
 	}
-	return 1 + float64(raw-r.Min)/float64(r.Max-r.Min)*(maxMag-1)
+	return 1 + float64(raw-limits.Min)/float64(limits.Max-limits.Min)*(maxMagnification-1)
 }

@@ -25,58 +25,58 @@ type counts struct {
 // tally summarises messages per control, to answer: what does a pad send on
 // press, does it send anything on release, and with which values.
 type tally struct {
-	order []control
-	by    map[control]*counts
+	order     []control
+	byControl map[control]*counts
 }
 
-func newTally() *tally { return &tally{by: map[control]*counts{}} }
+func newTally() *tally { return &tally{byControl: map[control]*counts{}} }
 
-func (t *tally) add(e midi.Event) {
-	m := e.Msg
-	if m.Kind == midi.Other {
+func (seen *tally) add(event midi.Event) {
+	message := event.Message
+	if message.Kind == midi.Other {
 		return
 	}
-	fam := m.Kind.String()
-	switch m.Kind {
+	family := message.Kind.String()
+	switch message.Kind {
 	case midi.ControlChange:
-		fam = "CC"
+		family = "CC"
 	case midi.NoteOn, midi.NoteOff:
-		fam = "note"
+		family = "note"
 	}
-	k := control{source: e.Source.Name, family: fam, channel: m.Channel, number: m.Number}
-	c, ok := t.by[k]
+	source := control{source: event.Source.Name, family: family, channel: message.Channel, number: message.Number}
+	counted, ok := seen.byControl[source]
 	if !ok {
-		c = &counts{values: map[uint8]bool{}}
-		t.by[k] = c
-		t.order = append(t.order, k)
+		counted = &counts{values: map[uint8]bool{}}
+		seen.byControl[source] = counted
+		seen.order = append(seen.order, source)
 	}
-	if m.IsPress() {
-		c.presses++
+	if message.IsPress() {
+		counted.presses++
 	} else {
-		c.releases++
+		counted.releases++
 	}
-	c.values[m.Value] = true
+	counted.values[message.Value] = true
 }
 
-func (t *tally) String() string {
-	if len(t.order) == 0 {
+func (seen *tally) String() string {
+	if len(seen.order) == 0 {
 		return "no channel messages received\n"
 	}
-	var b strings.Builder
-	b.WriteString("summary per control (presses = CC > 0 or Note On > 0; releases = everything else):\n")
-	for _, k := range t.order {
-		c := t.by[k]
-		var vs []int
-		for v := range c.values {
-			vs = append(vs, int(v))
+	var listed strings.Builder
+	listed.WriteString("summary per control (presses = CC > 0 or Note On > 0; releases = everything else):\n")
+	for _, source := range seen.order {
+		counted := seen.byControl[source]
+		var values []int
+		for value := range counted.values {
+			values = append(values, int(value))
 		}
-		sort.Ints(vs)
-		num := fmt.Sprintf("#%d", k.number)
-		if k.family == "note" {
-			num = fmt.Sprintf("note %d", k.number)
+		sort.Ints(values)
+		number := fmt.Sprintf("#%d", source.number)
+		if source.family == "note" {
+			number = fmt.Sprintf("note %d", source.number)
 		}
-		fmt.Fprintf(&b, "  %-32s %-5s ch %-2d %-9s presses %-3d releases %-3d values %v\n",
-			k.source, k.family, k.channel, num, c.presses, c.releases, vs)
+		fmt.Fprintf(&listed, "  %-32s %-5s ch %-2d %-9s presses %-3d releases %-3d values %v\n",
+			source.source, source.family, source.channel, number, counted.presses, counted.releases, values)
 	}
-	return b.String()
+	return listed.String()
 }

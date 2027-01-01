@@ -18,4 +18,4 @@ var Model = uvcadapter.Model{
 }
 
 // New returns the StreamCam adapter.
-func New(b uvc.Backend) camera.Adapter { return uvcadapter.New("streamcam", b, Model) }
+func New(backend uvc.Backend) camera.Adapter { return uvcadapter.New("streamcam", backend, Model) }

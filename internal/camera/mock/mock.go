@@ -11,28 +11,28 @@ import (
 
 // Adapter is a controllable fake camera adapter.
 type Adapter struct {
-	mu      sync.Mutex
+	mutex   sync.Mutex
 	name    string
 	devices map[camera.DeviceID]*state
 	order   []camera.DeviceID
 	discErr error
 	openErr error
 	setErr  error
-	setHook func(mag float64) // called inside SetMagnification, before recording
+	setHook func(magnification float64) // called inside SetMagnification, before recording
 	opens   int
 }
 
 type state struct {
-	info     camera.DeviceInfo
-	maxMag   float64
-	present  bool
-	calls    []float64
-	current  float64
-	open     int
-	tracking []bool // tracking state after each SetTracking / ToggleTracking
-	trackOn  bool
-	gestures []bool // gesture state after each ToggleGestures
-	gestOn   bool
+	info             camera.DeviceInfo
+	maxMagnification float64
+	present          bool
+	calls            []float64
+	current          float64
+	open             int
+	tracking         []bool // tracking state after each SetTracking / ToggleTracking
+	trackOn          bool
+	gestures         []bool // gesture state after each ToggleGestures
+	gestOn           bool
 }
 
 // New returns an empty adapter.
@@ -41,221 +41,241 @@ func New(name string) *Adapter {
 }
 
 // Add registers a connected camera.
-func (a *Adapter) Add(id, name string, maxMag float64) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	did := camera.DeviceID(id)
-	if _, ok := a.devices[did]; !ok {
-		a.order = append(a.order, did)
+func (adapter *Adapter) Add(id, name string, maxMagnification float64) {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	deviceID := camera.DeviceID(id)
+	if _, ok := adapter.devices[deviceID]; !ok {
+		adapter.order = append(adapter.order, deviceID)
 	}
-	a.devices[did] = &state{
-		info:    camera.DeviceInfo{ID: did, Name: name, Model: name, Adapter: a.name, Zoom: camera.ZoomCapability{MaxMagnification: maxMag}},
-		maxMag:  maxMag,
-		present: true,
-		current: 1,
+	adapter.devices[deviceID] = &state{
+		info:             camera.DeviceInfo{ID: deviceID, Name: name, Model: name, Adapter: adapter.name, Zoom: camera.ZoomCapability{MaxMagnification: maxMagnification}},
+		maxMagnification: maxMagnification,
+		present:          true,
+		current:          1,
 	}
 }
 
 // SetHalfway gives a camera a halfway level (0 removes it).
-func (a *Adapter) SetHalfway(id string, mag float64) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.devices[camera.DeviceID(id)].info.Zoom.HalfwayMagnification = mag
+func (adapter *Adapter) SetHalfway(id string, magnification float64) {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	adapter.devices[camera.DeviceID(id)].info.Zoom.HalfwayMagnification = magnification
 }
 
 // SetTrackingCapable gives a camera an AI tracking mode (Tracker).
-func (a *Adapter) SetTrackingCapable(id string, ok bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.devices[camera.DeviceID(id)].info.Zoom.Tracking = ok
+func (adapter *Adapter) SetTrackingCapable(id string, ok bool) {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	adapter.devices[camera.DeviceID(id)].info.Zoom.Tracking = ok
 }
 
 // TrackingCalls returns the tracking state after each command, in order.
-func (a *Adapter) TrackingCalls(id string) []bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]bool(nil), a.devices[camera.DeviceID(id)].tracking...)
+func (adapter *Adapter) TrackingCalls(id string) []bool {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	return append([]bool(nil), adapter.devices[camera.DeviceID(id)].tracking...)
 }
 
 // SetGesturesCapable gives a camera switchable gestures, initially on.
-func (a *Adapter) SetGesturesCapable(id string, ok bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	s := a.devices[camera.DeviceID(id)]
-	s.info.Zoom.Gestures, s.gestOn = ok, ok
+func (adapter *Adapter) SetGesturesCapable(id string, ok bool) {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	state := adapter.devices[camera.DeviceID(id)]
+	state.info.Zoom.Gestures, state.gestOn = ok, ok
 }
 
 // GestureCalls returns the gesture state after each toggle, in order.
-func (a *Adapter) GestureCalls(id string) []bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]bool(nil), a.devices[camera.DeviceID(id)].gestures...)
+func (adapter *Adapter) GestureCalls(id string) []bool {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	return append([]bool(nil), adapter.devices[camera.DeviceID(id)].gestures...)
 }
 
 // SetPresent simulates unplugging or replugging a camera.
-func (a *Adapter) SetPresent(id string, present bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.devices[camera.DeviceID(id)].present = present
+func (adapter *Adapter) SetPresent(id string, present bool) {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	adapter.devices[camera.DeviceID(id)].present = present
 }
 
 // FailDiscover makes Discover return err (nil clears it).
-func (a *Adapter) FailDiscover(err error) { a.mu.Lock(); a.discErr = err; a.mu.Unlock() }
+func (adapter *Adapter) FailDiscover(err error) {
+	adapter.mutex.Lock()
+	adapter.discErr = err
+	adapter.mutex.Unlock()
+}
 
 // FailOpen makes Open return err (nil clears it).
-func (a *Adapter) FailOpen(err error) { a.mu.Lock(); a.openErr = err; a.mu.Unlock() }
+func (adapter *Adapter) FailOpen(err error) {
+	adapter.mutex.Lock()
+	adapter.openErr = err
+	adapter.mutex.Unlock()
+}
 
 // FailSet makes SetMagnification return err (nil clears it).
-func (a *Adapter) FailSet(err error) { a.mu.Lock(); a.setErr = err; a.mu.Unlock() }
+func (adapter *Adapter) FailSet(err error) {
+	adapter.mutex.Lock()
+	adapter.setErr = err
+	adapter.mutex.Unlock()
+}
 
 // OnSet installs a hook run at the start of every SetMagnification call.
-func (a *Adapter) OnSet(f func(mag float64)) { a.mu.Lock(); a.setHook = f; a.mu.Unlock() }
+func (adapter *Adapter) OnSet(action func(magnification float64)) {
+	adapter.mutex.Lock()
+	adapter.setHook = action
+	adapter.mutex.Unlock()
+}
 
 // Calls returns the magnifications sent to a camera, in order.
-func (a *Adapter) Calls(id string) []float64 {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return append([]float64(nil), a.devices[camera.DeviceID(id)].calls...)
+func (adapter *Adapter) Calls(id string) []float64 {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	return append([]float64(nil), adapter.devices[camera.DeviceID(id)].calls...)
 }
 
 // OpenCount returns how many handles to a camera are open.
-func (a *Adapter) OpenCount(id string) int {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.devices[camera.DeviceID(id)].open
+func (adapter *Adapter) OpenCount(id string) int {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	return adapter.devices[camera.DeviceID(id)].open
 }
 
 // Opens returns the total number of successful Open calls.
-func (a *Adapter) Opens() int { a.mu.Lock(); defer a.mu.Unlock(); return a.opens }
-
-func (a *Adapter) Name() string { return a.name }
-
-func (a *Adapter) Discover() ([]camera.DeviceInfo, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.discErr != nil {
-		return nil, a.discErr
-	}
-	var out []camera.DeviceInfo
-	for _, id := range a.order {
-		if s := a.devices[id]; s.present {
-			out = append(out, s.info)
-		}
-	}
-	return out, nil
+func (adapter *Adapter) Opens() int {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	return adapter.opens
 }
 
-func (a *Adapter) Open(id camera.DeviceID) (camera.Device, error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	if a.openErr != nil {
-		return nil, a.openErr
+func (adapter *Adapter) Name() string { return adapter.name }
+
+func (adapter *Adapter) Discover() ([]camera.DeviceInfo, error) {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	if adapter.discErr != nil {
+		return nil, adapter.discErr
 	}
-	s, ok := a.devices[id]
-	if !ok || !s.present {
+	var found []camera.DeviceInfo
+	for _, id := range adapter.order {
+		if state := adapter.devices[id]; state.present {
+			found = append(found, state.info)
+		}
+	}
+	return found, nil
+}
+
+func (adapter *Adapter) Open(id camera.DeviceID) (camera.Device, error) {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	if adapter.openErr != nil {
+		return nil, adapter.openErr
+	}
+	state, ok := adapter.devices[id]
+	if !ok || !state.present {
 		return nil, fmt.Errorf("%s: %w", id, camera.ErrNotFound)
 	}
-	s.open++
-	a.opens++
-	return &device{a: a, s: s}, nil
+	state.open++
+	adapter.opens++
+	return &device{adapter: adapter, shared: state}, nil
 }
 
 type device struct {
-	a      *Adapter
-	s      *state
-	closed bool
+	adapter *Adapter
+	shared  *state
+	closed  bool
 }
 
-func (d *device) Info() camera.DeviceInfo { return d.s.info }
+func (opened *device) Info() camera.DeviceInfo { return opened.shared.info }
 
-func (d *device) Capability() camera.ZoomCapability {
-	c := d.s.info.Zoom
-	c.Description = "mock"
-	return c
+func (opened *device) Capability() camera.ZoomCapability {
+	capability := opened.shared.info.Zoom
+	capability.Description = "mock"
+	return capability
 }
 
-func (d *device) SetMagnification(mag float64) error {
-	d.a.mu.Lock()
-	hook := d.a.setHook
-	d.a.mu.Unlock()
+func (opened *device) SetMagnification(magnification float64) error {
+	opened.adapter.mutex.Lock()
+	hook := opened.adapter.setHook
+	opened.adapter.mutex.Unlock()
 	if hook != nil {
-		hook(mag)
+		hook(magnification)
 	}
-	d.a.mu.Lock()
-	defer d.a.mu.Unlock()
-	if d.closed {
+	opened.adapter.mutex.Lock()
+	defer opened.adapter.mutex.Unlock()
+	if opened.closed {
 		return camera.ErrClosed
 	}
-	if !d.s.present {
-		return fmt.Errorf("%s: %w", d.s.info.ID, camera.ErrNotFound)
+	if !opened.shared.present {
+		return fmt.Errorf("%s: %w", opened.shared.info.ID, camera.ErrNotFound)
 	}
-	if d.a.setErr != nil {
-		return d.a.setErr
+	if opened.adapter.setErr != nil {
+		return opened.adapter.setErr
 	}
-	mag = zoom.Clamp(mag, d.s.maxMag)
-	d.s.calls = append(d.s.calls, mag)
-	d.s.current = mag
+	magnification = zoom.Clamp(magnification, opened.shared.maxMagnification)
+	opened.shared.calls = append(opened.shared.calls, magnification)
+	opened.shared.current = magnification
 	return nil
 }
 
 // SetTracking implements camera.Tracker for cameras given tracking.
-func (d *device) SetTracking(on bool) error {
-	d.a.mu.Lock()
-	defer d.a.mu.Unlock()
-	if d.closed {
+func (opened *device) SetTracking(on bool) error {
+	opened.adapter.mutex.Lock()
+	defer opened.adapter.mutex.Unlock()
+	if opened.closed {
 		return camera.ErrClosed
 	}
-	if !d.s.info.Zoom.Tracking {
+	if !opened.shared.info.Zoom.Tracking {
 		return camera.ErrUnsupported
 	}
-	d.s.trackOn = on
-	d.s.tracking = append(d.s.tracking, on)
+	opened.shared.trackOn = on
+	opened.shared.tracking = append(opened.shared.tracking, on)
 	return nil
 }
 
 // ToggleTracking implements camera.Tracker: flips the mock's state.
-func (d *device) ToggleTracking() (bool, error) {
-	d.a.mu.Lock()
-	on := !d.s.trackOn
-	d.a.mu.Unlock()
-	return on, d.SetTracking(on)
+func (opened *device) ToggleTracking() (bool, error) {
+	opened.adapter.mutex.Lock()
+	on := !opened.shared.trackOn
+	opened.adapter.mutex.Unlock()
+	return on, opened.SetTracking(on)
 }
 
 // ToggleGestures implements camera.GestureController.
-func (d *device) ToggleGestures() (bool, error) {
-	d.a.mu.Lock()
-	defer d.a.mu.Unlock()
-	if d.closed {
+func (opened *device) ToggleGestures() (bool, error) {
+	opened.adapter.mutex.Lock()
+	defer opened.adapter.mutex.Unlock()
+	if opened.closed {
 		return false, camera.ErrClosed
 	}
-	if !d.s.info.Zoom.Gestures {
+	if !opened.shared.info.Zoom.Gestures {
 		return false, camera.ErrUnsupported
 	}
-	d.s.gestOn = !d.s.gestOn
-	d.s.gestures = append(d.s.gestures, d.s.gestOn)
-	return d.s.gestOn, nil
+	opened.shared.gestOn = !opened.shared.gestOn
+	opened.shared.gestures = append(opened.shared.gestures, opened.shared.gestOn)
+	return opened.shared.gestOn, nil
 }
 
 // SetTrackingState sets whether a camera is currently tracking, as if the
 // camera had changed mode by itself.
-func (a *Adapter) SetTrackingState(id string, on bool) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.devices[camera.DeviceID(id)].trackOn = on
+func (adapter *Adapter) SetTrackingState(id string, on bool) {
+	adapter.mutex.Lock()
+	defer adapter.mutex.Unlock()
+	adapter.devices[camera.DeviceID(id)].trackOn = on
 }
 
-func (d *device) Magnification() (float64, error) {
-	d.a.mu.Lock()
-	defer d.a.mu.Unlock()
-	return d.s.current, nil
+func (opened *device) Magnification() (float64, error) {
+	opened.adapter.mutex.Lock()
+	defer opened.adapter.mutex.Unlock()
+	return opened.shared.current, nil
 }
 
-func (d *device) Close() error {
-	d.a.mu.Lock()
-	defer d.a.mu.Unlock()
-	if !d.closed {
-		d.closed = true
-		d.s.open--
+func (opened *device) Close() error {
+	opened.adapter.mutex.Lock()
+	defer opened.adapter.mutex.Unlock()
+	if !opened.closed {
+		opened.closed = true
+		opened.shared.open--
 	}
 	return nil
 }

@@ -51,9 +51,9 @@ var unsupportedOnMac = map[hotkey.Key]bool{
 const kvkEscape = 0x35
 
 var keyByCode = func() map[uint16]hotkey.Key {
-	m := make(map[uint16]hotkey.Key, len(codeByKey))
-	for k, c := range codeByKey {
-		m[c] = k
+	table := make(map[uint16]hotkey.Key, len(codeByKey))
+	for key, code := range codeByKey {
+		table[code] = key
 	}
-	return m
+	return table
 }()

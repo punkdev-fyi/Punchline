@@ -37,16 +37,16 @@ const (
 // Shell is the Windows desktop integration: a hidden window owning the tray
 // icon, hotkeys and the temporary key-capture hook.
 type Shell struct {
-	cfg     Config
-	log     *log.Logger
-	exe     string
-	hinst   windows.Handle
-	hwnd    windows.HWND
-	mutex   windows.Handle
-	hk      *hotkeyTable
-	rb      *rebinder // set in Run
-	core    *app.Core
-	taskbar uint32
+	config          Config
+	log             *log.Logger
+	executable      string
+	programInstance windows.Handle
+	window          windows.HWND
+	mutex           windows.Handle
+	hotkeys         *hotkeyTable
+	rebind          *rebinder // set in RunUntilQuit
+	core            *app.Core
+	taskbar         uint32
 
 	icons    map[icon.Style]windows.Handle
 	iconSize int
@@ -68,91 +68,91 @@ type Shell struct {
 }
 
 // New claims the single-instance lock and creates the hidden window.
-func New(cfg Config) (*Shell, error) {
-	cfg.defaults()
-	s := &Shell{cfg: cfg, log: cfg.Logger, icons: map[icon.Style]windows.Handle{}, timers: map[uintptr]func(){}}
+func New(config Config) (*Shell, error) {
+	config.defaults()
+	running := &Shell{config: config, log: config.Logger, icons: map[icon.Style]windows.Handle{}, timers: map[uintptr]func(){}}
 
-	m, err := windows.CreateMutex(nil, false, utf16Ptr(mutexName))
+	mutex, err := windows.CreateMutex(nil, false, utf16Pointer(mutexName))
 	if err == windows.ERROR_ALREADY_EXISTS {
-		if m != 0 {
-			windows.CloseHandle(m)
+		if mutex != 0 {
+			windows.CloseHandle(mutex)
 		}
-		if h := findWindow(); h != 0 {
-			postMessage(h, wmAlreadyRunning, 0, 0)
+		if window := findWindow(); window != 0 {
+			postMessage(window, wmAlreadyRunning, 0, 0)
 		}
 		return nil, ErrAlreadyRunning
 	}
 	if err != nil {
 		return nil, fmt.Errorf("single-instance lock: %w", err)
 	}
-	s.mutex = m
+	running.mutex = mutex
 
 	procSetProcessDpiAwarenessCtx.Call(^uintptr(3)) // PER_MONITOR_AWARE_V2 (-4)
-	if exe, err := os.Executable(); err == nil {
-		s.exe = exe
+	if executable, err := os.Executable(); err == nil {
+		running.executable = executable
 	}
-	h, _, _ := procGetModuleHandleW.Call(0)
-	s.hinst = windows.Handle(h)
-	s.wndProc = windows.NewCallback(s.windowProc)
-	s.hookProc = windows.NewCallback(s.keyboardProc)
-	r, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(utf16Ptr("TaskbarCreated"))))
-	s.taskbar = uint32(r)
+	handleValue, _, _ := procGetModuleHandleW.Call(0)
+	running.programInstance = windows.Handle(handleValue)
+	running.wndProc = windows.NewCallback(running.windowProc)
+	running.hookProc = windows.NewCallback(running.keyboardProc)
+	result, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(utf16Pointer("TaskbarCreated"))))
+	running.taskbar = uint32(result)
 
-	wc := wndClassEx{
+	class := wndClassEx{
 		Size:      uint32(unsafe.Sizeof(wndClassEx{})),
-		WndProc:   s.wndProc,
-		Instance:  s.hinst,
-		ClassName: utf16Ptr(className),
+		WndProc:   running.wndProc,
+		Instance:  running.programInstance,
+		ClassName: utf16Pointer(className),
 	}
-	if a, _, err := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc))); a == 0 {
-		s.release()
+	if atom, _, err := procRegisterClassExW.Call(uintptr(unsafe.Pointer(&class))); atom == 0 {
+		running.release()
 		return nil, fmt.Errorf("RegisterClassEx: %w", err)
 	}
 	// A hidden top-level (not message-only) window, so it receives the
 	// TaskbarCreated and WM_DEVICECHANGE broadcasts. It is never shown.
-	hw, _, err := procCreateWindowExW.Call(wsExToolWindow,
-		uintptr(unsafe.Pointer(utf16Ptr(className))), uintptr(unsafe.Pointer(utf16Ptr(product.DisplayName))),
-		wsPopup, 0, 0, 0, 0, 0, 0, uintptr(s.hinst), 0)
-	if hw == 0 {
-		s.release()
+	created, _, err := procCreateWindowExW.Call(wsExToolWindow,
+		uintptr(unsafe.Pointer(utf16Pointer(className))), uintptr(unsafe.Pointer(utf16Pointer(product.DisplayName))),
+		wsPopup, 0, 0, 0, 0, 0, 0, uintptr(running.programInstance), 0)
+	if created == 0 {
+		running.release()
 		return nil, fmt.Errorf("CreateWindowEx: %w", err)
 	}
-	s.hwnd = windows.HWND(hw)
-	s.hk = newHotkeyTable(winHotkeys{hwnd: s.hwnd}, 0xBFFF) // RegisterHotKey's application ID range
-	return s, nil
+	running.window = windows.HWND(created)
+	running.hotkeys = newHotkeyTable(winHotkeys{window: running.window}, 0xBFFF) // RegisterHotKey's application ID range
+	return running, nil
 }
 
 // Registrar returns the OS hotkey registrar for the core.
-func (s *Shell) Registrar() app.Registrar { return s.hk }
+func (shell *Shell) Registrar() app.Registrar { return shell.hotkeys }
 
 // Changed may be called from any goroutine when core state changes.
-func (s *Shell) Changed() {
-	if s.hwnd != 0 {
-		postMessage(s.hwnd, wmStateChanged, 0, 0)
+func (shell *Shell) Changed() {
+	if shell.window != 0 {
+		postMessage(shell.window, wmStateChanged, 0, 0)
 	}
 }
 
-// Run shows the tray icon, starts the core and runs the message loop until
+// RunUntilQuit shows the tray icon, starts the core and runs the message loop until
 // Quit. notices are shown once as a notification (e.g. settings problems).
-func (s *Shell) Run(core *app.Core, notices []string) error {
-	s.core = core
-	s.rb = &rebinder{core: core, ui: hookUI{s}, log: s.log}
-	s.addTray()
+func (shell *Shell) RunUntilQuit(core *app.Core, notices []string) error {
+	shell.core = core
+	shell.rebind = &rebinder{core: core, prompts: hookUI{shell}, log: shell.log}
+	shell.addTray()
 	if title, text := startupNotice(core.Start(), notices); title != "" {
-		s.notify(title, text, true)
+		shell.notify(title, text, true)
 	}
-	s.log.Printf("running; exe %s", s.exe)
-	var m msg
+	shell.log.Printf("running; exe %s", shell.executable)
+	var message windowMessage
 	for {
-		r, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&m)), 0, 0, 0)
-		if int32(r) <= 0 {
+		result, _, _ := procGetMessageW.Call(uintptr(unsafe.Pointer(&message)), 0, 0, 0)
+		if int32(result) <= 0 {
 			break
 		}
-		procTranslateMessage.Call(uintptr(unsafe.Pointer(&m)))
-		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
+		procTranslateMessage.Call(uintptr(unsafe.Pointer(&message)))
+		procDispatchMessageW.Call(uintptr(unsafe.Pointer(&message)))
 	}
-	s.shutdown()
-	s.release()
+	shell.shutdown()
+	shell.release()
 	return nil
 }
 
@@ -163,232 +163,232 @@ const messageBoxError = 0x10
 // start, and returns when it is dismissed.
 func ReportStartFailure(failure error) {
 	title, text := startFailureText(failure)
-	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(utf16Ptr(text))), uintptr(unsafe.Pointer(utf16Ptr(title))), messageBoxError)
+	procMessageBoxW.Call(0, uintptr(unsafe.Pointer(utf16Pointer(text))), uintptr(unsafe.Pointer(utf16Pointer(title))), messageBoxError)
 }
 
 // RequestQuit asks a running instance to quit. It reports whether one was
 // found.
 func RequestQuit() bool {
-	h := findWindow()
-	if h != 0 {
-		postMessage(h, wmClose, 0, 0)
+	window := findWindow()
+	if window != 0 {
+		postMessage(window, wmClose, 0, 0)
 	}
-	return h != 0
+	return window != 0
 }
 
 func findWindow() windows.HWND {
-	h, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(utf16Ptr(className))), 0)
-	return windows.HWND(h)
+	handleValue, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(utf16Pointer(className))), 0)
+	return windows.HWND(handleValue)
 }
 
-func (s *Shell) shutdown() {
-	if s.shutdownDone {
+func (shell *Shell) shutdown() {
+	if shell.shutdownDone {
 		return
 	}
-	s.shutdownDone = true
-	s.stopCapture()
-	if s.core != nil {
-		s.core.Shutdown()
+	shell.shutdownDone = true
+	shell.stopCapture()
+	if shell.core != nil {
+		shell.core.Shutdown()
 	}
-	s.removeTray()
+	shell.removeTray()
 }
 
-func (s *Shell) release() {
-	for k, h := range s.icons {
-		procDestroyIcon.Call(uintptr(h))
-		delete(s.icons, k)
+func (shell *Shell) release() {
+	for style, iconHandle := range shell.icons {
+		procDestroyIcon.Call(uintptr(iconHandle))
+		delete(shell.icons, style)
 	}
-	if s.mutex != 0 {
-		windows.CloseHandle(s.mutex)
-		s.mutex = 0
+	if shell.mutex != 0 {
+		windows.CloseHandle(shell.mutex)
+		shell.mutex = 0
 	}
 }
 
-func (s *Shell) windowProc(hwnd, m, wp, lp uintptr) (ret uintptr) {
+func (running *Shell) windowProc(window, message, wordParameter, longParameter uintptr) (answer uintptr) {
 	defer func() {
-		if r := recover(); r != nil {
-			s.log.Printf("panic in window procedure: %v\n%s", r, debug.Stack())
-			ret = 0
+		if failure := recover(); failure != nil {
+			running.log.Printf("panic in window procedure: %v\n%s", failure, debug.Stack())
+			answer = 0
 		}
 	}()
-	switch uint32(m) {
+	switch uint32(message) {
 	case wmHotkey:
-		if s.core != nil && s.rb != nil {
-			dispatchHotkey(s.hk, s.rb, s.core, uint32(wp))
+		if running.core != nil && running.rebind != nil {
+			dispatchHotkey(running.hotkeys, running.rebind, running.core, uint32(wordParameter))
 		}
 		return 0
 	case wmTrayCallback:
-		switch loword(lp) {
+		switch loword(longParameter) {
 		case wmContextMenu, ninSelect, ninKeySelect:
-			s.showMenu(int32(int16(loword(wp))), int32(int16(hiword(wp))))
+			running.showMenu(int32(int16(loword(wordParameter))), int32(int16(hiword(wordParameter))))
 		}
 		return 0
 	case wmStateChanged:
-		if s.core != nil {
-			s.core.SyncHotkeys() // e.g. the selected camera gained or lost a halfway level
+		if running.core != nil {
+			running.core.SyncHotkeys() // e.g. the selected camera gained or lost a halfway level
 		}
-		s.updateTray()
+		running.updateTray()
 		return 0
 	case wmCaptured:
-		s.onCaptured(uint32(wp))
+		running.onCaptured(uint32(wordParameter))
 		return 0
 	case wmCaptureKeyUp:
-		if s.capture.finishing {
-			s.stopHook()
+		if running.capture.finishing {
+			running.stopHook()
 		}
 		return 0
 	case wmTimer:
-		procKillTimer.Call(hwnd, wp)
-		switch wp {
+		procKillTimer.Call(window, wordParameter)
+		switch wordParameter {
 		case timerDevice:
-			if s.core != nil {
-				s.core.TriggerRescan()
+			if running.core != nil {
+				running.core.TriggerRescan()
 			}
 		case timerUnhook:
-			s.stopHook()
+			running.stopHook()
 		default:
-			if f, ok := s.timers[wp]; ok {
-				delete(s.timers, wp)
-				f()
+			if action, ok := running.timers[wordParameter]; ok {
+				delete(running.timers, wordParameter)
+				action()
 			}
 		}
 		return 0
 	case wmDeviceChange:
-		switch wp {
+		switch wordParameter {
 		case dbtDevNodesChanged, dbtDeviceArrival, dbtDeviceRemoveComplete:
-			procSetTimer.Call(hwnd, timerDevice, uintptr(deviceDebounce/time.Millisecond), 0)
+			procSetTimer.Call(window, timerDevice, uintptr(deviceDebounce/time.Millisecond), 0)
 		}
 		return 1
 	case wmAlreadyRunning:
-		s.notify(product.DisplayName, "Already running. Use the tray icon to change settings.", false)
+		running.notify(product.DisplayName, "Already running. Use the tray icon to change settings.", false)
 		return 0
 	case wmQueryEndSession:
 		return 1
 	case wmEndSession:
-		if wp != 0 {
-			s.log.Printf("session ending")
-			s.shutdown()
+		if wordParameter != 0 {
+			running.log.Printf("session ending")
+			running.shutdown()
 		}
 		return 0
 	case wmClose:
-		s.log.Printf("quit requested")
-		s.shutdown()
-		procDestroyWindow.Call(hwnd)
+		running.log.Printf("quit requested")
+		running.shutdown()
+		procDestroyWindow.Call(window)
 		return 0
 	case wmDestroy:
 		procPostQuitMessage.Call(0)
 		return 0
 	}
-	if s.taskbar != 0 && uint32(m) == s.taskbar {
-		s.log.Printf("taskbar restarted; restoring tray icon")
-		s.trayUp = false
-		s.addTray()
+	if running.taskbar != 0 && uint32(message) == running.taskbar {
+		running.log.Printf("taskbar restarted; restoring tray icon")
+		running.trayUp = false
+		running.addTray()
 		return 0
 	}
-	r, _, _ := procDefWindowProcW.Call(hwnd, m, wp, lp)
-	return r
+	result, _, _ := procDefWindowProcW.Call(window, message, wordParameter, longParameter)
+	return result
 }
 
 // tray
 
-func (s *Shell) iconFor(st icon.Style) windows.Handle {
-	if h, ok := s.icons[st]; ok {
-		return h
+func (shell *Shell) iconFor(style icon.Style) windows.Handle {
+	if iconHandle, ok := shell.icons[style]; ok {
+		return iconHandle
 	}
-	if s.iconSize == 0 {
-		n, _, _ := procGetSystemMetrics.Call(smCxSmIcon)
-		s.iconSize = int(n)
-		if s.iconSize < 16 {
-			s.iconSize = 16
+	if shell.iconSize == 0 {
+		size, _, _ := procGetSystemMetrics.Call(smCxSmIcon)
+		shell.iconSize = int(size)
+		if shell.iconSize < 16 {
+			shell.iconSize = 16
 		}
 	}
-	h, err := createIcon(s.iconSize, icon.Render(s.iconSize, st))
+	iconHandle, err := createIcon(shell.iconSize, icon.Render(shell.iconSize, style))
 	if err != nil {
-		s.log.Printf("creating icon: %v", err)
+		shell.log.Printf("creating icon: %v", err)
 	}
-	s.icons[st] = h
-	return h
+	shell.icons[style] = iconHandle
+	return iconHandle
 }
 
-func (s *Shell) nid() notifyIconData {
-	return notifyIconData{CbSize: uint32(unsafe.Sizeof(notifyIconData{})), Wnd: s.hwnd, ID: trayID}
+func (shell *Shell) trayIconData() notifyIconData {
+	return notifyIconData{CbSize: uint32(unsafe.Sizeof(notifyIconData{})), Window: shell.window, ID: trayID}
 }
 
-func (s *Shell) addTray() {
-	sn := s.snapshot()
-	st := styleFor(sn)
-	n := s.nid()
-	n.Flags = nifMessage | nifIcon | nifTip | nifShowTip
-	n.CallbackMessage = wmTrayCallback
-	n.Icon = s.iconFor(st)
-	tip := Tooltip(sn)
-	copyUTF16(n.Tip[:], tip)
-	if r, _, _ := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&n))); r == 0 {
+func (shell *Shell) addTray() {
+	snapshot := shell.snapshot()
+	style := styleFor(snapshot)
+	iconData := shell.trayIconData()
+	iconData.Flags = nifMessage | nifIcon | nifTip | nifShowTip
+	iconData.CallbackMessage = wmTrayCallback
+	iconData.Icon = shell.iconFor(style)
+	hover := Tooltip(snapshot)
+	copyUTF16(iconData.HoverText[:], hover)
+	if result, _, _ := procShellNotifyIconW.Call(nimAdd, uintptr(unsafe.Pointer(&iconData))); result == 0 {
 		// Explorer may not be ready yet at login; TaskbarCreated will retry.
-		s.log.Printf("tray icon not added yet; waiting for the taskbar")
+		shell.log.Printf("tray icon not added yet; waiting for the taskbar")
 		return
 	}
-	n.Version = notifyIconV4
-	procShellNotifyIconW.Call(nimSetVersion, uintptr(unsafe.Pointer(&n)))
-	s.trayUp, s.lastTip, s.lastIcon = true, tip, st
-	if waiting, held := s.notices.release(); held {
-		s.notify(waiting.title, waiting.text, waiting.warning)
+	iconData.Version = notifyIconV4
+	procShellNotifyIconW.Call(nimSetVersion, uintptr(unsafe.Pointer(&iconData)))
+	shell.trayUp, shell.lastTip, shell.lastIcon = true, hover, style
+	if waiting, held := shell.notices.release(); held {
+		shell.notify(waiting.title, waiting.text, waiting.warning)
 	}
 }
 
-func (s *Shell) updateTray() {
-	if !s.trayUp {
+func (shell *Shell) updateTray() {
+	if !shell.trayUp {
 		return
 	}
-	sn := s.snapshot()
-	st, tip := styleFor(sn), Tooltip(sn)
-	if st == s.lastIcon && tip == s.lastTip {
+	snapshot := shell.snapshot()
+	style, hover := styleFor(snapshot), Tooltip(snapshot)
+	if style == shell.lastIcon && hover == shell.lastTip {
 		return
 	}
-	n := s.nid()
-	n.Flags = nifIcon | nifTip | nifShowTip
-	n.Icon = s.iconFor(st)
-	copyUTF16(n.Tip[:], tip)
-	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&n)))
-	s.lastTip, s.lastIcon = tip, st
+	iconData := shell.trayIconData()
+	iconData.Flags = nifIcon | nifTip | nifShowTip
+	iconData.Icon = shell.iconFor(style)
+	copyUTF16(iconData.HoverText[:], hover)
+	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&iconData)))
+	shell.lastTip, shell.lastIcon = hover, style
 }
 
-func (s *Shell) removeTray() {
-	if !s.trayUp {
+func (shell *Shell) removeTray() {
+	if !shell.trayUp {
 		return
 	}
-	n := s.nid()
-	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&n)))
-	s.trayUp = false
+	iconData := shell.trayIconData()
+	procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&iconData)))
+	shell.trayUp = false
 }
 
 // notify shows a silent tray notification. Used for results of actions the
 // user just took and for problems that need attention.
-func (s *Shell) notify(title, text string, warn bool) {
-	s.log.Printf("notice: %s: %s", title, text)
-	if !s.notices.showNow(notice{title: title, text: text, warning: warn}, s.trayUp) {
+func (shell *Shell) notify(title, text string, warn bool) {
+	shell.log.Printf("notice: %s: %s", title, text)
+	if !shell.notices.showNow(notice{title: title, text: text, warning: warn}, shell.trayUp) {
 		return
 	}
-	n := s.nid()
-	n.Flags = nifInfo
-	n.InfoFlags = niifInfo | niifNoSound
+	iconData := shell.trayIconData()
+	iconData.Flags = nifInfo
+	iconData.InfoFlags = niifInfo | niifNoSound
 	if warn {
-		n.InfoFlags = niifWarning | niifNoSound
+		iconData.InfoFlags = niifWarning | niifNoSound
 	}
-	copyUTF16(n.InfoTitle[:], title)
-	copyUTF16(n.Info[:], text)
-	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&n)))
+	copyUTF16(iconData.InfoTitle[:], title)
+	copyUTF16(iconData.Info[:], text)
+	procShellNotifyIconW.Call(nimModify, uintptr(unsafe.Pointer(&iconData)))
 }
 
-func (s *Shell) snapshot() app.Snapshot {
-	if s.core == nil {
+func (shell *Shell) snapshot() app.Snapshot {
+	if shell.core == nil {
 		return app.Snapshot{Bindings: hotkey.DefaultBindings()}
 	}
-	return s.core.Snapshot()
+	return shell.core.Snapshot()
 }
 
-func styleFor(sn app.Snapshot) icon.Style {
-	if Armed(sn) {
+func styleFor(snapshot app.Snapshot) icon.Style {
+	if Armed(snapshot) {
 		return icon.Active
 	}
 	return icon.Inactive
@@ -396,80 +396,80 @@ func styleFor(sn app.Snapshot) icon.Style {
 
 // menu
 
-func (s *Shell) showMenu(x, y int32) {
-	if s.core == nil {
+func (shell *Shell) showMenu(left, top int32) {
+	if shell.core == nil {
 		return
 	}
-	items := BuildMenu(s.core.Snapshot(), startupState(s.exe), PermissionState{}, MIDIState{}) // MIDI: planned (winmm)
-	var cmds []Command
-	hm := buildNativeMenu(items, &cmds)
-	defer procDestroyMenu.Call(hm)
-	if x == 0 && y == 0 {
-		var p point
-		procGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
-		x, y = p.X, p.Y
+	items := BuildMenu(shell.core.Snapshot(), startupState(shell.executable), PermissionState{}, MIDIState{}) // MIDI: planned (winmm)
+	var commands []Command
+	nativeMenu := buildNativeMenu(items, &commands)
+	defer procDestroyMenu.Call(nativeMenu)
+	if left == 0 && top == 0 {
+		var pointer point
+		procGetCursorPos.Call(uintptr(unsafe.Pointer(&pointer)))
+		left, top = pointer.Horizontal, pointer.Vertical
 	}
-	procSetForegroundWindow.Call(uintptr(s.hwnd))
-	id, _, _ := procTrackPopupMenu.Call(hm, tpmReturnCmd|tpmNoNotify|tpmRightButton,
-		uintptr(x), uintptr(y), 0, uintptr(s.hwnd), 0)
-	postMessage(s.hwnd, wmNull, 0, 0)
-	if id == 0 || int(id) > len(cmds) {
+	procSetForegroundWindow.Call(uintptr(shell.window))
+	id, _, _ := procTrackPopupMenu.Call(nativeMenu, tpmReturnCmd|tpmNoNotify|tpmRightButton,
+		uintptr(left), uintptr(top), 0, uintptr(shell.window), 0)
+	postMessage(shell.window, wmNull, 0, 0)
+	if id == 0 || int(id) > len(commands) {
 		return
 	}
-	s.run(cmds[id-1])
+	shell.perform(commands[id-1])
 }
 
-func buildNativeMenu(items []Item, cmds *[]Command) uintptr {
-	hm, _, _ := procCreatePopupMenu.Call()
-	for _, it := range items {
-		text := strings.ReplaceAll(it.Text, "&", "&&")
+func buildNativeMenu(items []Entry, commands *[]Command) uintptr {
+	nativeMenu, _, _ := procCreatePopupMenu.Call()
+	for _, entry := range items {
+		text := strings.ReplaceAll(entry.Text, "&", "&&")
 		flags := uintptr(mfString)
-		if it.Disabled {
+		if entry.Disabled {
 			flags |= mfGrayed
 		}
-		if it.Checked {
+		if entry.Checked {
 			flags |= mfChecked
 		}
-		switch it.Kind {
+		switch entry.Kind {
 		case KindSeparator:
-			procAppendMenuW.Call(hm, mfSeparator, 0, 0)
+			procAppendMenuW.Call(nativeMenu, mfSeparator, 0, 0)
 		case KindSubmenu:
-			sub := buildNativeMenu(it.Children, cmds)
-			procAppendMenuW.Call(hm, flags|mfPopup, sub, uintptr(unsafe.Pointer(utf16Ptr(text))))
+			submenu := buildNativeMenu(entry.Children, commands)
+			procAppendMenuW.Call(nativeMenu, flags|mfPopup, submenu, uintptr(unsafe.Pointer(utf16Pointer(text))))
 		case KindLabel:
-			procAppendMenuW.Call(hm, flags|mfGrayed, 0, uintptr(unsafe.Pointer(utf16Ptr(text))))
+			procAppendMenuW.Call(nativeMenu, flags|mfGrayed, 0, uintptr(unsafe.Pointer(utf16Pointer(text))))
 		default:
-			*cmds = append(*cmds, it.Cmd)
-			procAppendMenuW.Call(hm, flags, uintptr(len(*cmds)), uintptr(unsafe.Pointer(utf16Ptr(text))))
+			*commands = append(*commands, entry.Command)
+			procAppendMenuW.Call(nativeMenu, flags, uintptr(len(*commands)), uintptr(unsafe.Pointer(utf16Pointer(text))))
 		}
 	}
-	return hm
+	return nativeMenu
 }
 
-func (s *Shell) run(c Command) {
-	switch c.Kind {
-	case CmdToggleHotkeys:
-		on := !s.core.Snapshot().Enabled
-		if err := s.core.SetEnabled(on); err != nil {
-			s.notify("Hotkey problem", err.Error(), true)
+func (shell *Shell) perform(command Command) {
+	switch command.Kind {
+	case CommandToggleHotkeys:
+		on := !shell.core.Snapshot().Enabled
+		if err := shell.core.SetEnabled(on); err != nil {
+			shell.notify("Hotkey problem", err.Error(), true)
 		}
-	case CmdRebind:
-		s.rb.Start(c.Action)
-	case CmdSelectCamera:
-		s.core.SelectCamera(c.Camera)
-	case CmdToggleStartup:
-		on := !startupState(s.exe).Enabled
-		if err := setStartup(s.exe, on); err != nil {
-			s.notify("Start at Login", "Could not change: "+err.Error(), true)
+	case CommandRebind:
+		shell.rebind.Start(command.Action)
+	case CommandSelectCamera:
+		shell.core.SelectCamera(command.Camera)
+	case CommandToggleStartup:
+		on := !startupState(shell.executable).Enabled
+		if err := setStartup(shell.executable, on); err != nil {
+			shell.notify("Start at Login", "Could not change: "+err.Error(), true)
 		} else {
-			s.log.Printf("start at login = %v (%s)", on, s.exe)
+			shell.log.Printf("start at login = %v (%s)", on, shell.executable)
 		}
-	case CmdOpenFolder:
-		windows.ShellExecute(windows.Handle(s.hwnd), utf16Ptr("open"), utf16Ptr(s.cfg.SettingsDir), nil, nil, windows.SW_SHOWNORMAL)
-	case CmdQuit:
-		postMessage(s.hwnd, wmClose, 0, 0)
+	case CommandOpenFolder:
+		windows.ShellExecute(windows.Handle(shell.window), utf16Pointer("open"), utf16Pointer(shell.config.SettingsDir), nil, nil, windows.SW_SHOWNORMAL)
+	case CommandQuit:
+		postMessage(shell.window, wmClose, 0, 0)
 	}
-	s.updateTray()
+	shell.updateTray()
 }
 
 // rebind capture
@@ -479,96 +479,96 @@ func (s *Shell) run(c Command) {
 // so no window is needed, and swallows it (down and up) so it does not reach
 // the focused application. The hook exists only while capturing.
 
-type hookUI struct{ s *Shell }
+type hookUI struct{ shell *Shell }
 
-func (u hookUI) Prompt(title, text string) error {
-	s := u.s
-	s.stopHook()
-	h, _, err := procSetWindowsHookExW.Call(whKeyboardLL, s.hookProc, uintptr(s.hinst), 0)
-	if h == 0 {
+func (prompts hookUI) Prompt(title, text string) error {
+	shell := prompts.shell
+	shell.stopHook()
+	handleValue, _, err := procSetWindowsHookExW.Call(whKeyboardLL, shell.hookProc, uintptr(shell.programInstance), 0)
+	if handleValue == 0 {
 		return err
 	}
-	s.hook = h
-	s.capture.pressed, s.capture.finishing = 0, false
-	s.notify(title, text, false)
+	shell.hook = handleValue
+	shell.capture.pressed, shell.capture.finishing = 0, false
+	shell.notify(title, text, false)
 	return nil
 }
 
 // Result reports the outcome. The hook stays until the captured key's
 // key-up so that is swallowed too; with no key captured it goes now.
-func (u hookUI) Result(title, text string, warn bool) {
-	s := u.s
-	s.notify(title, text, warn)
-	if s.capture.pressed == 0 {
-		s.stopHook()
+func (prompts hookUI) Result(title, text string, warn bool) {
+	shell := prompts.shell
+	shell.notify(title, text, warn)
+	if shell.capture.pressed == 0 {
+		shell.stopHook()
 	} else {
-		s.capture.finishing = true
+		shell.capture.finishing = true
 	}
-	s.updateTray()
+	shell.updateTray()
 }
 
-func (u hookUI) After(d time.Duration, f func()) {
-	s := u.s
-	if s.nextTimer < timerDynamic {
-		s.nextTimer = timerDynamic
+func (prompts hookUI) After(delay time.Duration, action func()) {
+	shell := prompts.shell
+	if shell.nextTimer < timerDynamic {
+		shell.nextTimer = timerDynamic
 	}
-	s.nextTimer++
-	s.timers[s.nextTimer] = f
-	procSetTimer.Call(uintptr(s.hwnd), s.nextTimer, uintptr(d/time.Millisecond), 0)
+	shell.nextTimer++
+	shell.timers[shell.nextTimer] = action
+	procSetTimer.Call(uintptr(shell.window), shell.nextTimer, uintptr(delay/time.Millisecond), 0)
 }
 
-func (s *Shell) keyboardProc(code, wp, lp uintptr) uintptr {
-	if int32(code) == hcAction && s.hook != 0 {
-		k := hookStruct(lp)
-		vk := k.VkCode
-		switch uint32(wp) {
+func (running *Shell) keyboardProc(code, wordParameter, longParameter uintptr) uintptr {
+	if int32(code) == hcAction && running.hook != 0 {
+		pressed := hookStruct(longParameter)
+		virtualKey := pressed.VkCode
+		switch uint32(wordParameter) {
 		case wmKeyDown, wmSysKeyDown:
-			if !s.capture.finishing && !isModifierVK(vk) {
-				if s.capture.pressed == 0 {
-					s.capture.pressed = vk
-					postMessage(s.hwnd, wmCaptured, uintptr(vk), 0)
+			if !running.capture.finishing && !isModifierKey(virtualKey) {
+				if running.capture.pressed == 0 {
+					running.capture.pressed = virtualKey
+					postMessage(running.window, wmCaptured, uintptr(virtualKey), 0)
 				}
 				return 1
 			}
 		case wmKeyUp, wmSysKeyUp:
-			if vk == s.capture.pressed && vk != 0 {
-				postMessage(s.hwnd, wmCaptureKeyUp, uintptr(vk), 0)
+			if virtualKey == running.capture.pressed && virtualKey != 0 {
+				postMessage(running.window, wmCaptureKeyUp, uintptr(virtualKey), 0)
 				return 1
 			}
 		}
 	}
-	r, _, _ := procCallNextHookEx.Call(0, code, wp, lp)
-	return r
+	result, _, _ := procCallNextHookEx.Call(0, code, wordParameter, longParameter)
+	return result
 }
 
-func (s *Shell) onCaptured(vk uint32) {
-	if s.rb == nil || !s.rb.Active() {
+func (shell *Shell) onCaptured(virtualKey uint32) {
+	if shell.rebind == nil || !shell.rebind.Active() {
 		return
 	}
 	// Safety net: release the hook even if the key-up never arrives.
-	procSetTimer.Call(uintptr(s.hwnd), timerUnhook, 3000, 0)
-	if vk == vkEscape {
-		s.rb.Captured(hotkey.Cancel, true, vk)
+	procSetTimer.Call(uintptr(shell.window), timerUnhook, 3000, 0)
+	if virtualKey == vkEscape {
+		shell.rebind.Captured(hotkey.Cancel, true, virtualKey)
 		return
 	}
-	k, ok := keyByVK[vk]
-	s.rb.Captured(k, ok, vk)
+	key, ok := keyByVirtualKey[virtualKey]
+	shell.rebind.Captured(key, ok, virtualKey)
 }
 
 // stopCapture abandons any rebind (shutdown) and removes the hook.
-func (s *Shell) stopCapture() {
-	if s.rb != nil {
-		s.rb.Abort("shutdown")
+func (shell *Shell) stopCapture() {
+	if shell.rebind != nil {
+		shell.rebind.Abort("shutdown")
 	}
-	s.stopHook()
+	shell.stopHook()
 }
 
-func (s *Shell) stopHook() {
-	if s.hook != 0 {
-		procUnhookWindowsHookEx.Call(s.hook)
-		s.hook = 0
+func (shell *Shell) stopHook() {
+	if shell.hook != 0 {
+		procUnhookWindowsHookEx.Call(shell.hook)
+		shell.hook = 0
 	}
-	procKillTimer.Call(uintptr(s.hwnd), timerUnhook)
-	s.capture.finishing, s.capture.pressed = false, 0
-	s.updateTray()
+	procKillTimer.Call(uintptr(shell.window), timerUnhook)
+	shell.capture.finishing, shell.capture.pressed = false, 0
+	shell.updateTray()
 }

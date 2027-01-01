@@ -21,128 +21,128 @@ package uvc
 
 typedef struct {
 	uint64_t entry;
-	uint16_t vid, pid;
+	uint16_t vendor, product;
 	uint32_t location;
 	char name[128];
 	char serial[128];
 } pl_node;
 
-typedef IOUSBDeviceInterface182 **pl_dev;
+typedef IOUSBDeviceInterface182 **pl_device;
 
-static int pl_num(io_service_t s, const char *key, int64_t *out) {
-	CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
-	CFTypeRef v = IORegistryEntryCreateCFProperty(s, k, kCFAllocatorDefault, 0);
-	CFRelease(k);
-	if (!v) return 0;
-	int ok = CFGetTypeID(v) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)v, kCFNumberSInt64Type, out);
-	CFRelease(v);
-	return ok;
+static int pl_number(io_service_t service, const char *key, int64_t *number) {
+	CFStringRef name = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+	CFTypeRef property = IORegistryEntryCreateCFProperty(service, name, kCFAllocatorDefault, 0);
+	CFRelease(name);
+	if (!property) return 0;
+	int isNumber = CFGetTypeID(property) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)property, kCFNumberSInt64Type, number);
+	CFRelease(property);
+	return isNumber;
 }
 
-static void pl_str(io_service_t s, const char *key, char *buf, size_t n) {
-	buf[0] = 0;
-	CFStringRef k = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
-	CFTypeRef v = IORegistryEntryCreateCFProperty(s, k, kCFAllocatorDefault, 0);
-	CFRelease(k);
-	if (!v) return;
-	if (CFGetTypeID(v) == CFStringGetTypeID()) CFStringGetCString((CFStringRef)v, buf, n, kCFStringEncodingUTF8);
-	CFRelease(v);
+static void pl_text(io_service_t service, const char *key, char *text, size_t size) {
+	text[0] = 0;
+	CFStringRef name = CFStringCreateWithCString(NULL, key, kCFStringEncodingUTF8);
+	CFTypeRef property = IORegistryEntryCreateCFProperty(service, name, kCFAllocatorDefault, 0);
+	CFRelease(name);
+	if (!property) return;
+	if (CFGetTypeID(property) == CFStringGetTypeID()) CFStringGetCString((CFStringRef)property, text, size, kCFStringEncodingUTF8);
+	CFRelease(property);
 }
 
 // pl_has_vc reports whether a USB device has a Video Control interface,
 // from its interface children's registry properties (no device I/O).
-static int pl_has_vc(io_service_t dev) {
-	io_iterator_t it;
-	if (IORegistryEntryGetChildIterator(dev, kIOServicePlane, &it) != KERN_SUCCESS) return 0;
+static int pl_has_vc(io_service_t device) {
+	io_iterator_t children;
+	if (IORegistryEntryGetChildIterator(device, kIOServicePlane, &children) != KERN_SUCCESS) return 0;
 	int found = 0;
-	io_service_t c;
-	while (!found && (c = IOIteratorNext(it))) {
-		int64_t cls = -1, sub = -1;
-		if (pl_num(c, "bInterfaceClass", &cls) && pl_num(c, "bInterfaceSubClass", &sub) && cls == 0x0e && sub == 0x01)
+	io_service_t child;
+	while (!found && (child = IOIteratorNext(children))) {
+		int64_t class = -1, subclass = -1;
+		if (pl_number(child, "bInterfaceClass", &class) && pl_number(child, "bInterfaceSubClass", &subclass) && class == 0x0e && subclass == 0x01)
 			found = 1;
-		IOObjectRelease(c);
+		IOObjectRelease(child);
 	}
-	IOObjectRelease(it);
+	IOObjectRelease(children);
 	return found;
 }
 
-// pl_enumerate fills out with USB devices that have a Video Control
+// pl_enumerate fills nodes with USB devices that have a Video Control
 // interface. Returns a kern_return_t.
-static int pl_enumerate(pl_node *out, int max, int *count) {
+static int pl_enumerate(pl_node *nodes, int capacity, int *count) {
 	*count = 0;
-	io_iterator_t it;
-	kern_return_t kr = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &it);
-	if (kr != KERN_SUCCESS) return kr;
-	io_service_t s;
-	while ((s = IOIteratorNext(it))) {
-		if (*count < max && pl_has_vc(s)) {
-			pl_node *n = &out[*count];
-			memset(n, 0, sizeof *n);
-			int64_t v = 0;
-			IORegistryEntryGetRegistryEntryID(s, &n->entry);
-			if (pl_num(s, "idVendor", &v)) n->vid = (uint16_t)v;
-			if (pl_num(s, "idProduct", &v)) n->pid = (uint16_t)v;
-			if (pl_num(s, "locationID", &v)) n->location = (uint32_t)v;
-			pl_str(s, "USB Product Name", n->name, sizeof n->name);
-			pl_str(s, "USB Serial Number", n->serial, sizeof n->serial);
+	io_iterator_t services;
+	kern_return_t result = IOServiceGetMatchingServices(kIOMainPortDefault, IOServiceMatching("IOUSBHostDevice"), &services);
+	if (result != KERN_SUCCESS) return result;
+	io_service_t service;
+	while ((service = IOIteratorNext(services))) {
+		if (*count < capacity && pl_has_vc(service)) {
+			pl_node *node = &nodes[*count];
+			memset(node, 0, sizeof *node);
+			int64_t number = 0;
+			IORegistryEntryGetRegistryEntryID(service, &node->entry);
+			if (pl_number(service, "idVendor", &number)) node->vendor = (uint16_t)number;
+			if (pl_number(service, "idProduct", &number)) node->product = (uint16_t)number;
+			if (pl_number(service, "locationID", &number)) node->location = (uint32_t)number;
+			pl_text(service, "USB Product Name", node->name, sizeof node->name);
+			pl_text(service, "USB Serial Number", node->serial, sizeof node->serial);
 			(*count)++;
 		}
-		IOObjectRelease(s);
+		IOObjectRelease(service);
 	}
-	IOObjectRelease(it);
+	IOObjectRelease(services);
 	return KERN_SUCCESS;
 }
 
-static int pl_open(uint64_t entry, pl_dev *out) {
-	*out = NULL;
-	io_service_t s = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(entry));
-	if (!s) return kIOReturnNoDevice;
-	IOCFPlugInInterface **plug = NULL;
+static int pl_open(uint64_t entry, pl_device *opened) {
+	*opened = NULL;
+	io_service_t service = IOServiceGetMatchingService(kIOMainPortDefault, IORegistryEntryIDMatching(entry));
+	if (!service) return kIOReturnNoDevice;
+	IOCFPlugInInterface **plugIn = NULL;
 	SInt32 score;
-	kern_return_t kr = IOCreatePlugInInterfaceForService(s, kIOUSBDeviceUserClientTypeID, kIOCFPlugInInterfaceID, &plug, &score);
-	IOObjectRelease(s);
-	if (kr != KERN_SUCCESS) return kr;
-	if (!plug) return kIOReturnError;
-	pl_dev dev = NULL;
-	HRESULT hr = (*plug)->QueryInterface(plug, CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID182), (LPVOID *)&dev);
-	IODestroyPlugInInterface(plug);
-	if (hr || !dev) return kIOReturnUnsupported;
-	*out = dev;
+	kern_return_t result = IOCreatePlugInInterfaceForService(service, kIOUSBDeviceUserClientTypeID, kIOCFPlugInInterfaceID, &plugIn, &score);
+	IOObjectRelease(service);
+	if (result != KERN_SUCCESS) return result;
+	if (!plugIn) return kIOReturnError;
+	pl_device device = NULL;
+	HRESULT queried = (*plugIn)->QueryInterface(plugIn, CFUUIDGetUUIDBytes(kIOUSBDeviceInterfaceID182), (LPVOID *)&device);
+	IODestroyPlugInInterface(plugIn);
+	if (queried || !device) return kIOReturnUnsupported;
+	*opened = device;
 	return KERN_SUCCESS;
 }
 
-// pl_config copies configuration descriptor 0 into buf. *len is the buffer
+// pl_config copies configuration descriptor 0 into memory. *length is its
 // size on entry and the descriptor's total length on return.
-static int pl_config(pl_dev d, void *buf, int *len) {
-	IOUSBConfigurationDescriptorPtr c = NULL;
-	IOReturn r = (*d)->GetConfigurationDescriptorPtr(d, 0, &c);
-	if (r != kIOReturnSuccess) return r;
-	if (!c) return kIOReturnError;
-	int total = USBToHostWord(c->wTotalLength);
-	int n = total < *len ? total : *len;
-	memcpy(buf, c, n);
-	*len = n;
+static int pl_config(pl_device device, void *memory, int *length) {
+	IOUSBConfigurationDescriptorPtr descriptor = NULL;
+	IOReturn result = (*device)->GetConfigurationDescriptorPtr(device, 0, &descriptor);
+	if (result != kIOReturnSuccess) return result;
+	if (!descriptor) return kIOReturnError;
+	int total = USBToHostWord(descriptor->wTotalLength);
+	int copied = total < *length ? total : *length;
+	memcpy(memory, descriptor, copied);
+	*length = copied;
 	return kIOReturnSuccess;
 }
 
-static int pl_request(pl_dev d, uint8_t type, uint8_t req, uint16_t value, uint16_t index, void *buf, uint16_t len, uint32_t *done) {
-	IOUSBDevRequestTO r;
-	memset(&r, 0, sizeof r);
-	r.bmRequestType = type;
-	r.bRequest = req;
-	r.wValue = value;
-	r.wIndex = index;
-	r.wLength = len;
-	r.pData = buf;
-	r.noDataTimeout = 1000;
-	r.completionTimeout = 1000;
-	IOReturn kr = (*d)->DeviceRequestTO(d, &r);
-	*done = r.wLenDone;
-	return kr;
+static int pl_request(pl_device device, uint8_t type, uint8_t code, uint16_t value, uint16_t index, void *memory, uint16_t length, uint32_t *transferred) {
+	IOUSBDevRequestTO request;
+	memset(&request, 0, sizeof request);
+	request.bmRequestType = type;
+	request.bRequest = code;
+	request.wValue = value;
+	request.wIndex = index;
+	request.wLength = length;
+	request.pData = memory;
+	request.noDataTimeout = 1000;
+	request.completionTimeout = 1000;
+	IOReturn result = (*device)->DeviceRequestTO(device, &request);
+	*transferred = request.wLenDone;
+	return result;
 }
 
-static void pl_close(pl_dev d) {
-	if (d) (*d)->Release(d);
+static void pl_close(pl_device device) {
+	if (device) (*device)->Release(device);
 }
 */
 import "C"
@@ -157,8 +157,8 @@ import (
 
 // IOReturnError reports a failed IOKit call.
 type IOReturnError struct {
-	Op   string
-	Code uint32
+	Operation string
+	Code      uint32
 }
 
 var ioReturnNames = map[uint32]string{
@@ -175,18 +175,18 @@ var ioReturnNames = map[uint32]string{
 	0xe0004051: "kIOUSBTransactionTimeout",
 }
 
-func (e *IOReturnError) Error() string {
-	if n, ok := ioReturnNames[e.Code]; ok {
-		return fmt.Sprintf("uvc: %s: %s (0x%08x)", e.Op, n, e.Code)
+func (failure *IOReturnError) Error() string {
+	if name, ok := ioReturnNames[failure.Code]; ok {
+		return fmt.Sprintf("uvc: %s: %s (0x%08x)", failure.Operation, name, failure.Code)
 	}
-	return fmt.Sprintf("uvc: %s: IOReturn 0x%08x", e.Op, e.Code)
+	return fmt.Sprintf("uvc: %s: IOReturn 0x%08x", failure.Operation, failure.Code)
 }
 
-func ioErr(op string, kr C.int) error {
-	if kr == 0 {
+func ioError(operation string, result C.int) error {
+	if result == 0 {
 		return nil
 	}
-	return &IOReturnError{Op: op, Code: uint32(kr)}
+	return &IOReturnError{Operation: operation, Code: uint32(result)}
 }
 
 const (
@@ -208,82 +208,82 @@ func System() Backend { return iokit{} }
 func (iokit) Enumerate() ([]Node, error) {
 	var raw [maxNodes]C.pl_node
 	var count C.int
-	if err := ioErr("IOServiceGetMatchingServices", C.pl_enumerate(&raw[0], maxNodes, &count)); err != nil {
+	if err := ioError("IOServiceGetMatchingServices", C.pl_enumerate(&raw[0], maxNodes, &count)); err != nil {
 		return nil, err
 	}
 	var nodes []Node
 	for i := 0; i < int(count); i++ {
-		r := &raw[i]
+		found := &raw[i]
 		base := Node{
-			Name:      C.GoString(&r.name[0]),
-			VendorID:  uint16(r.vid),
-			ProductID: uint16(r.pid),
+			Name:      C.GoString(&found.name[0]),
+			VendorID:  uint16(found.vendor),
+			ProductID: uint16(found.product),
 		}
 		if base.Name == "" {
 			base.Name = "USB camera " + base.USBID()
 		}
-		if s := strings.TrimSpace(C.GoString(&r.serial[0])); s != "" {
-			base.StableID = base.USBID() + ":" + s
+		if serial := strings.TrimSpace(C.GoString(&found.serial[0])); serial != "" {
+			base.StableID = base.USBID() + ":" + serial
 		} else {
-			base.StableID = fmt.Sprintf("%s@loc%08x", base.USBID(), uint32(r.location))
+			base.StableID = fmt.Sprintf("%s@loc%08x", base.USBID(), uint32(found.location))
 		}
-		entry := uint64(r.entry)
-		fns, err := videoFunctions(entry)
-		if err != nil || len(fns) == 0 {
+		entry := uint64(found.entry)
+		functions, err := videoFunctions(entry)
+		if err != nil || len(functions) == 0 {
 			// List it anyway so diagnostics show it; Open reports the error.
-			n := base
-			n.Path = fmt.Sprintf("iokit:%x:-", entry)
-			nodes = append(nodes, n)
+			node := base
+			node.Path = fmt.Sprintf("iokit:%x:-", entry)
+			nodes = append(nodes, node)
 			continue
 		}
-		for _, f := range fns {
-			n := base
-			n.Path = fmt.Sprintf("iokit:%x:%d", entry, f.Interface)
-			if len(fns) > 1 {
-				n.Name = fmt.Sprintf("%s (interface %d)", base.Name, f.Interface)
-				n.StableID = fmt.Sprintf("%s#%d", base.StableID, f.Interface)
+		for _, function := range functions {
+			node := base
+			node.Path = fmt.Sprintf("iokit:%x:%d", entry, function.Interface)
+			if len(functions) > 1 {
+				node.Name = fmt.Sprintf("%s (interface %d)", base.Name, function.Interface)
+				node.StableID = fmt.Sprintf("%s#%d", base.StableID, function.Interface)
 			}
-			nodes = append(nodes, n)
+			nodes = append(nodes, node)
 		}
 	}
 	SettleIdentities(nodes)
 	return nodes, nil
 }
 
-func videoFunctions(entry uint64) ([]vcFunction, error) {
-	d, err := openDev(entry)
+func videoFunctions(entry uint64) ([]videoFunction, error) {
+	device, err := openDevice(entry)
 	if err != nil {
 		return nil, err
 	}
-	defer C.pl_close(d)
-	cfg, err := readConfig(d)
+	defer C.pl_close(device)
+	descriptor, err := readConfig(device)
 	if err != nil {
 		return nil, err
 	}
-	return parseVideoControl(cfg), nil
+	return parseVideoControl(descriptor), nil
 }
 
-func openDev(entry uint64) (C.pl_dev, error) {
-	var d C.pl_dev
-	if err := ioErr("open USB device", C.pl_open(C.uint64_t(entry), &d)); err != nil {
+func openDevice(entry uint64) (C.pl_device, error) {
+	var device C.pl_device
+	if err := ioError("open USB device", C.pl_open(C.uint64_t(entry), &device)); err != nil {
 		return nil, err
 	}
-	return d, nil
+	return device, nil
 }
 
 // readConfig returns the device's configuration descriptor (cached by the
 // USB stack; no bus traffic).
-func readConfig(d C.pl_dev) ([]byte, error) {
-	buf := C.malloc(65535)
-	defer C.free(buf)
-	n := C.int(65535)
-	if err := ioErr("GetConfigurationDescriptorPtr", C.pl_config(d, buf, &n)); err != nil {
+func readConfig(device C.pl_device) ([]byte, error) {
+	memory := C.malloc(65535)
+	defer C.free(memory)
+	length := C.int(65535)
+	if err := ioError("GetConfigurationDescriptorPtr", C.pl_config(device, memory, &length)); err != nil {
 		return nil, err
 	}
-	return C.GoBytes(buf, n), nil
+	return C.GoBytes(memory, length), nil
 }
 
-func parsePath(path string) (entry uint64, iface int, err error) {
+func parsePath(path string) (entry uint64, interfaceNumber int, err error) {
 	parts := strings.Split(path, ":")
 	if len(parts) != 3 || parts[0] != "iokit" {
 		return 0, 0, fmt.Errorf("%w: bad path %q", ErrNotFound, path)
@@ -294,158 +294,158 @@ func parsePath(path string) (entry uint64, iface int, err error) {
 	if parts[2] == "-" {
 		return entry, -1, nil
 	}
-	if iface, err = strconv.Atoi(parts[2]); err != nil {
+	if interfaceNumber, err = strconv.Atoi(parts[2]); err != nil {
 		return 0, 0, fmt.Errorf("%w: bad path %q", ErrNotFound, path)
 	}
-	return entry, iface, nil
+	return entry, interfaceNumber, nil
 }
 
 func (iokit) Open(path string) (Control, error) {
-	entry, iface, err := parsePath(path)
+	entry, interfaceNumber, err := parsePath(path)
 	if err != nil {
 		return nil, err
 	}
-	d, err := openDev(entry)
+	device, err := openDevice(entry)
 	if err != nil {
-		if e, ok := err.(*IOReturnError); ok && e.Code == 0xe00002c0 {
+		if failure, ok := err.(*IOReturnError); ok && failure.Code == 0xe00002c0 {
 			return nil, fmt.Errorf("%w: %v", ErrNotFound, err)
 		}
 		return nil, err
 	}
-	cfg, err := readConfig(d)
+	descriptor, err := readConfig(device)
 	if err != nil {
-		C.pl_close(d)
+		C.pl_close(device)
 		return nil, err
 	}
-	for _, f := range parseVideoControl(cfg) {
-		if int(f.Interface) != iface {
+	for _, function := range parseVideoControl(descriptor) {
+		if int(function.Interface) != interfaceNumber {
 			continue
 		}
-		return &control{dev: d, fn: f, cfg: cfg}, nil
+		return &control{device: device, function: function, descriptor: descriptor}, nil
 	}
-	C.pl_close(d)
-	return nil, fmt.Errorf("%w: no Video Control interface %d", ErrNoZoom, iface)
+	C.pl_close(device)
+	return nil, fmt.Errorf("%w: no Video Control interface %d", ErrNoZoom, interfaceNumber)
 }
 
 type control struct {
-	mu  sync.Mutex
-	dev C.pl_dev
-	fn  vcFunction
-	cfg []byte         // configuration descriptor, for Controls
-	buf unsafe.Pointer // C memory for request data
+	mutex      sync.Mutex
+	device     C.pl_device
+	function   videoFunction
+	descriptor []byte         // configuration descriptor, for Controls
+	memory     unsafe.Pointer // C memory for request data
 }
 
 // Controls lists everything this camera's Video Control interface
 // advertises (Inspector).
-func (c *control) Controls() (Controls, error) {
-	for _, x := range parseControls(c.cfg) {
-		if x.Interface == c.fn.Interface {
-			return x, nil
+func (opened *control) Controls() (Controls, error) {
+	for _, advertised := range parseControls(opened.descriptor) {
+		if advertised.Interface == opened.function.Interface {
+			return advertised, nil
 		}
 	}
-	return Controls{}, fmt.Errorf("uvc: no Video Control interface %d", c.fn.Interface)
+	return Controls{}, fmt.Errorf("uvc: no Video Control interface %d", opened.function.Interface)
 }
 
 // Write issues SET_CUR for a control of the given unit (ExtensionWriter).
 // The data must be exactly the control's GET_LEN.
-func (c *control) Write(unit, selector uint8, data []byte) error {
-	l, err := c.Read(unit, selector, GetLen, 2)
+func (opened *control) Write(unit, selector uint8, content []byte) error {
+	length, err := opened.Read(unit, selector, GetLen, 2)
 	if err != nil {
 		return fmt.Errorf("uvc: GET_LEN before write: %w", err)
 	}
-	if len(l) < 2 || int(uint16(l[0])|uint16(l[1])<<8) != len(data) {
-		return fmt.Errorf("uvc: refusing write of %d bytes to unit %d selector 0x%02x (GET_LEN % x)", len(data), unit, selector, l)
+	if len(length) < 2 || int(uint16(length[0])|uint16(length[1])<<8) != len(content) {
+		return fmt.Errorf("uvc: refusing write of %d bytes to unit %d selector 0x%02x (GET_LEN % x)", len(content), unit, selector, length)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.dev == nil {
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	if opened.device == nil {
 		return ErrClosed
 	}
-	buf := C.malloc(C.size_t(len(data)))
-	defer C.free(buf)
-	copy(unsafe.Slice((*byte)(buf), len(data)), data)
+	memory := C.malloc(C.size_t(len(content)))
+	defer C.free(memory)
+	copy(unsafe.Slice((*byte)(memory), len(content)), content)
 	var done C.uint32_t
-	idx := C.uint16_t(uint16(unit)<<8 | uint16(c.fn.Interface))
-	kr := C.pl_request(c.dev, reqTypeClassIfOut, uvcSetCur, C.uint16_t(uint16(selector)<<8), idx, buf, C.uint16_t(len(data)), &done)
-	return ioErr(fmt.Sprintf("SET_CUR unit %d selector 0x%02x", unit, selector), kr)
+	index := C.uint16_t(uint16(unit)<<8 | uint16(opened.function.Interface))
+	result := C.pl_request(opened.device, reqTypeClassIfOut, uvcSetCur, C.uint16_t(uint16(selector)<<8), index, memory, C.uint16_t(len(content)), &done)
+	return ioError(fmt.Sprintf("SET_CUR unit %d selector 0x%02x", unit, selector), result)
 }
 
 // Read issues a class GET request (GET_CUR, GET_MIN, ...) for a control of
-// the given unit and returns up to n bytes (Inspector). It never sets
+// the given unit and returns up to length bytes (Inspector). It never sets
 // anything: other request codes are refused.
-func (c *control) Read(unit, selector uint8, req Request, n int) ([]byte, error) {
-	if req&0x80 == 0 {
-		return nil, fmt.Errorf("uvc: request 0x%02x is not a GET", uint8(req))
+func (opened *control) Read(unit, selector uint8, request Request, count int) ([]byte, error) {
+	if request&0x80 == 0 {
+		return nil, fmt.Errorf("uvc: request 0x%02x is not a GET", uint8(request))
 	}
-	if n < 1 || n > 4096 {
-		return nil, fmt.Errorf("uvc: bad length %d", n)
+	if count < 1 || count > 4096 {
+		return nil, fmt.Errorf("uvc: bad length %d", count)
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.dev == nil {
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	if opened.device == nil {
 		return nil, ErrClosed
 	}
-	buf := C.malloc(C.size_t(n))
-	defer C.free(buf)
+	memory := C.malloc(C.size_t(count))
+	defer C.free(memory)
 	var done C.uint32_t
-	idx := C.uint16_t(uint16(unit)<<8 | uint16(c.fn.Interface))
-	kr := C.pl_request(c.dev, reqTypeClassIfIn, C.uint8_t(req), C.uint16_t(uint16(selector)<<8), idx, buf, C.uint16_t(n), &done)
-	if err := ioErr(fmt.Sprintf("GET 0x%02x unit %d selector 0x%02x", uint8(req), unit, selector), kr); err != nil {
+	index := C.uint16_t(uint16(unit)<<8 | uint16(opened.function.Interface))
+	result := C.pl_request(opened.device, reqTypeClassIfIn, C.uint8_t(request), C.uint16_t(uint16(selector)<<8), index, memory, C.uint16_t(count), &done)
+	if err := ioError(fmt.Sprintf("GET 0x%02x unit %d selector 0x%02x", uint8(request), unit, selector), result); err != nil {
 		return nil, err
 	}
-	return C.GoBytes(buf, C.int(done)), nil
+	return C.GoBytes(memory, C.int(done)), nil
 }
 
-func (c *control) index() C.uint16_t {
-	return C.uint16_t(uint16(c.fn.TerminalID)<<8 | uint16(c.fn.Interface))
+func (opened *control) index() C.uint16_t {
+	return C.uint16_t(uint16(opened.function.TerminalID)<<8 | uint16(opened.function.Interface))
 }
 
-// get issues a zoom GET_xxx request. Callers hold c.mu.
-func (c *control) get(req uint8, op string) (int32, error) {
-	if c.dev == nil {
+// get issues a zoom GET_xxx request. Callers hold the mutex.
+func (opened *control) request(code uint8, operation string) (int32, error) {
+	if opened.device == nil {
 		return 0, ErrClosed
 	}
-	if !c.fn.HasCamera || !c.fn.Zoom {
+	if !opened.function.HasCamera || !opened.function.Zoom {
 		return 0, ErrNoZoom
 	}
-	if c.buf == nil {
-		c.buf = C.malloc(zoomAbsoluteLength)
+	if opened.memory == nil {
+		opened.memory = C.malloc(zoomAbsoluteLength)
 	}
 	var done C.uint32_t
-	kr := C.pl_request(c.dev, reqTypeClassIfIn, C.uint8_t(req), ctZoomAbsolute<<8, c.index(), c.buf, zoomAbsoluteLength, &done)
-	if uint32(kr) == ioReturnAborted {
+	result := C.pl_request(opened.device, reqTypeClassIfIn, C.uint8_t(code), ctZoomAbsolute<<8, opened.index(), opened.memory, zoomAbsoluteLength, &done)
+	if uint32(result) == ioReturnAborted {
 		// Seen once on the Link 2 Pro reading back straight after a SET_CUR;
 		// a second attempt succeeds.
-		kr = C.pl_request(c.dev, reqTypeClassIfIn, C.uint8_t(req), ctZoomAbsolute<<8, c.index(), c.buf, zoomAbsoluteLength, &done)
+		result = C.pl_request(opened.device, reqTypeClassIfIn, C.uint8_t(code), ctZoomAbsolute<<8, opened.index(), opened.memory, zoomAbsoluteLength, &done)
 	}
-	if err := ioErr(op, kr); err != nil {
+	if err := ioError(operation, result); err != nil {
 		return 0, err
 	}
 	if done != zoomAbsoluteLength {
-		return 0, fmt.Errorf("uvc: %s: short read (%d bytes)", op, done)
+		return 0, fmt.Errorf("uvc: %s: short read (%d bytes)", operation, done)
 	}
-	b := C.GoBytes(c.buf, zoomAbsoluteLength)
-	return int32(uint16(b[0]) | uint16(b[1])<<8), nil
+	value := C.GoBytes(opened.memory, zoomAbsoluteLength)
+	return int32(uint16(value[0]) | uint16(value[1])<<8), nil
 }
 
-func (c *control) ZoomRange() (Range, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	var r Range
+func (opened *control) ZoomRange() (Range, error) {
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	var limits Range
 	var err error
-	if r.Min, err = c.get(uvcGetMin, "GET_MIN zoom"); err != nil {
+	if limits.Min, err = opened.request(uvcGetMin, "GET_MIN zoom"); err != nil {
 		return Range{}, wrapNoZoom(err)
 	}
-	if r.Max, err = c.get(uvcGetMax, "GET_MAX zoom"); err != nil {
+	if limits.Max, err = opened.request(uvcGetMax, "GET_MAX zoom"); err != nil {
 		return Range{}, wrapNoZoom(err)
 	}
-	if r.Step, err = c.get(uvcGetRes, "GET_RES zoom"); err != nil {
-		r.Step = 1
+	if limits.Step, err = opened.request(uvcGetRes, "GET_RES zoom"); err != nil {
+		limits.Step = 1
 	}
-	if r.Default, err = c.get(uvcGetDef, "GET_DEF zoom"); err != nil {
-		r.Default = r.Min
+	if limits.Default, err = opened.request(uvcGetDef, "GET_DEF zoom"); err != nil {
+		limits.Default = limits.Min
 	}
-	return r, nil
+	return limits, nil
 }
 
 func wrapNoZoom(err error) error {
@@ -455,47 +455,47 @@ func wrapNoZoom(err error) error {
 	return fmt.Errorf("%w: %v", ErrNoZoom, err)
 }
 
-func (c *control) Zoom() (int32, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.get(uvcGetCur, "GET_CUR zoom")
+func (opened *control) Zoom() (int32, error) {
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	return opened.request(uvcGetCur, "GET_CUR zoom")
 }
 
-func (c *control) SetZoom(v int32) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.dev == nil {
+func (opened *control) SetZoom(value int32) error {
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	if opened.device == nil {
 		return ErrClosed
 	}
-	if !c.fn.HasCamera || !c.fn.Zoom {
+	if !opened.function.HasCamera || !opened.function.Zoom {
 		return ErrNoZoom
 	}
-	if v < 0 {
-		v = 0
-	} else if v > 0xffff {
-		v = 0xffff
+	if value < 0 {
+		value = 0
+	} else if value > 0xffff {
+		value = 0xffff
 	}
-	if c.buf == nil {
-		c.buf = C.malloc(zoomAbsoluteLength)
+	if opened.memory == nil {
+		opened.memory = C.malloc(zoomAbsoluteLength)
 	}
-	b := (*[zoomAbsoluteLength]byte)(c.buf)
-	b[0], b[1] = byte(v), byte(v>>8)
+	encoded := (*[zoomAbsoluteLength]byte)(opened.memory)
+	encoded[0], encoded[1] = byte(value), byte(value>>8)
 	var done C.uint32_t
-	kr := C.pl_request(c.dev, reqTypeClassIfOut, uvcSetCur, ctZoomAbsolute<<8, c.index(), c.buf, zoomAbsoluteLength, &done)
-	return ioErr("SET_CUR zoom", kr)
+	result := C.pl_request(opened.device, reqTypeClassIfOut, uvcSetCur, ctZoomAbsolute<<8, opened.index(), opened.memory, zoomAbsoluteLength, &done)
+	return ioError("SET_CUR zoom", result)
 }
 
-func (c *control) Close() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.dev == nil {
+func (opened *control) Close() error {
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	if opened.device == nil {
 		return nil
 	}
-	C.pl_close(c.dev)
-	c.dev = nil
-	if c.buf != nil {
-		C.free(c.buf)
-		c.buf = nil
+	C.pl_close(opened.device)
+	opened.device = nil
+	if opened.memory != nil {
+		C.free(opened.memory)
+		opened.memory = nil
 	}
 	return nil
 }

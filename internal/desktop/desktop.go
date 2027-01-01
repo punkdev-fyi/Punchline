@@ -19,8 +19,8 @@ type Config struct {
 	SettingsDir string // opened by "Open Settings Folder"
 }
 
-func (c *Config) defaults() {
-	if c.Logger == nil {
-		c.Logger = log.New(io.Discard, "", 0)
+func (config *Config) defaults() {
+	if config.Logger == nil {
+		config.Logger = log.New(io.Discard, "", 0)
 	}
 }

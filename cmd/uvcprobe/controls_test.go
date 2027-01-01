@@ -8,20 +8,20 @@ import (
 
 func TestDecoders(t *testing.T) {
 	// pan +10°, tilt -30° in arc seconds, little-endian int32s.
-	pt := []byte{0xa0, 0x8c, 0x00, 0x00, 0x20, 0x5a, 0xfe, 0xff}
-	if got := panTilt(pt); got != "pan 10.0° tilt -30.0° (raw 36000, -108000)" {
+	position := []byte{0xa0, 0x8c, 0x00, 0x00, 0x20, 0x5a, 0xfe, 0xff}
+	if got := panTilt(position); got != "pan 10.0° tilt -30.0° (raw 36000, -108000)" {
 		t.Error(got)
 	}
 	if privacy([]byte{0}) != "0 (open)" || privacy([]byte{1}) != "1 (closed)" {
 		t.Error("privacy")
 	}
-	if got := aeMode([]byte{0x09}); got != "0x09 [manual aperture priority]" {
+	if got := exposureMode([]byte{0x09}); got != "0x09 [manual aperture priority]" {
 		t.Error(got)
 	}
 	if got := exposure([]byte{0x9c, 0x00, 0, 0}); got != "156 (15.6 ms)" {
 		t.Error(got)
 	}
-	if s16([]byte{0xff, 0xff}) != "-1" || u16([]byte{0x00, 0x01}) != "256" {
+	if signed16([]byte{0xff, 0xff}) != "-1" || unsigned16([]byte{0x00, 0x01}) != "256" {
 		t.Error("ints")
 	}
 	if list(nil) != "(none)" {
@@ -39,11 +39,11 @@ func TestXUFormatting(t *testing.T) {
 }
 
 func TestUnitFor(t *testing.T) {
-	cs := uvc.Controls{Extensions: []uvc.Extension{{Unit: 9, GUID: instaModeGUID}, {Unit: 11, GUID: instaFlagGUID}}}
-	if u, ok := unitFor(cs, instaModeGUID); !ok || u != 9 {
-		t.Error(u, ok)
+	advertised := uvc.Controls{Extensions: []uvc.Extension{{Unit: 9, GUID: instaModeGUID}, {Unit: 11, GUID: instaFlagGUID}}}
+	if unit, ok := unitFor(advertised, instaModeGUID); !ok || unit != 9 {
+		t.Error(unit, ok)
 	}
-	if _, ok := unitFor(cs, "nope"); ok {
+	if _, ok := unitFor(advertised, "nope"); ok {
 		t.Error("unknown GUID found")
 	}
 	if knownModes[instaModeTracking] != "AI tracking" || knownModes[instaModeNormal] != "normal" {

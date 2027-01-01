@@ -20,7 +20,7 @@ import (
 
 // Client listens to every MIDI source, including ones connected later.
 type Client struct {
-	mu        sync.Mutex
+	mutex     sync.Mutex
 	onEvent   func(Event)
 	onChange  func([]Source)
 	connected map[int32]Source
@@ -29,8 +29,8 @@ type Client struct {
 }
 
 var (
-	activeMu sync.Mutex
-	active   *Client
+	activeMutex sync.Mutex
+	active      *Client
 )
 
 // Open starts listening. onEvent runs on a CoreMIDI thread for every message
@@ -39,75 +39,75 @@ var (
 // called Open (the app's main thread; command-line tools call RunLoop).
 // Only one Client may be open at a time.
 func Open(onEvent func(Event), onChange func([]Source)) (*Client, error) {
-	activeMu.Lock()
-	defer activeMu.Unlock()
+	activeMutex.Lock()
+	defer activeMutex.Unlock()
 	if active != nil {
 		return nil, fmt.Errorf("midi: already open")
 	}
-	c := &Client{onEvent: onEvent, connected: map[int32]Source{}}
-	active = c
-	if st := C.pl_midi_open(); st != 0 {
+	client := &Client{onEvent: onEvent, connected: map[int32]Source{}}
+	active = client
+	if status := C.pl_midi_open(); status != 0 {
 		active = nil
-		return nil, fmt.Errorf("midi: CoreMIDI client: OSStatus %d", int(st))
+		return nil, fmt.Errorf("midi: CoreMIDI client: OSStatus %d", int(status))
 	}
-	c.Refresh() // the initial set is not a change
-	c.mu.Lock()
-	c.onChange = onChange
-	c.mu.Unlock()
-	return c, nil
+	client.Refresh() // the initial set is not a change
+	client.mutex.Lock()
+	client.onChange = onChange
+	client.mutex.Unlock()
+	return client, nil
 }
 
 // Refresh connects any new sources and reports whether the set changed.
 // Safe from any goroutine; also called on CoreMIDI's setup-changed notice.
-func (c *Client) Refresh() bool {
-	n := int(C.pl_midi_source_count())
+func (client *Client) Refresh() bool {
+	count := int(C.pl_midi_source_count())
 	var now []Source
 	var name [256]C.char
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
+	client.mutex.Lock()
+	if client.closed {
+		client.mutex.Unlock()
 		return false
 	}
 	seen := map[int32]bool{}
-	for i := 0; i < n; i++ {
-		var uid C.int32_t
-		if C.pl_midi_source(C.int(i), &uid, &name[0], C.int(len(name))) != 0 {
+	for i := 0; i < count; i++ {
+		var sourceID C.int32_t
+		if C.pl_midi_source(C.int(i), &sourceID, &name[0], C.int(len(name))) != 0 {
 			continue
 		}
-		s := Source{ID: int32(uid), Name: C.GoString(&name[0])}
-		seen[s.ID] = true
-		if _, ok := c.connected[s.ID]; !ok {
-			if status := C.pl_midi_connect(C.int(i), uid); status == 0 {
-				c.connected[s.ID] = s
+		source := Source{ID: int32(sourceID), Name: C.GoString(&name[0])}
+		seen[source.ID] = true
+		if _, ok := client.connected[source.ID]; !ok {
+			if status := C.pl_midi_connect(C.int(i), sourceID); status == 0 {
+				client.connected[source.ID] = source
 			} else {
-				s.Fault = fmt.Sprintf("OSStatus %d", int(status))
+				source.Fault = fmt.Sprintf("OSStatus %d", int(status))
 			}
 		} else {
-			c.connected[s.ID] = s // name may change
+			client.connected[source.ID] = source // name may change
 		}
-		now = append(now, s)
+		now = append(now, source)
 	}
-	for id := range c.connected {
+	for id := range client.connected {
 		if !seen[id] {
-			delete(c.connected, id) // CoreMIDI drops the connection itself
+			delete(client.connected, id) // CoreMIDI drops the connection itself
 		}
 	}
-	changed := !sameSources(now, c.sources)
-	c.sources = now
-	cb := c.onChange
-	c.mu.Unlock()
-	if changed && cb != nil {
-		cb(append([]Source(nil), now...))
+	changed := !sameSources(now, client.sources)
+	client.sources = now
+	notify := client.onChange
+	client.mutex.Unlock()
+	if changed && notify != nil {
+		notify(append([]Source(nil), now...))
 	}
 	return changed
 }
 
-func sameSources(a, b []Source) bool {
-	if len(a) != len(b) {
+func sameSources(first, second []Source) bool {
+	if len(first) != len(second) {
 		return false
 	}
-	for i := range a {
-		if a[i] != b[i] {
+	for i := range first {
+		if first[i] != second[i] {
 			return false
 		}
 	}
@@ -115,25 +115,25 @@ func sameSources(a, b []Source) bool {
 }
 
 // Sources returns the current sources.
-func (c *Client) Sources() []Source {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return append([]Source(nil), c.sources...)
+func (client *Client) Sources() []Source {
+	client.mutex.Lock()
+	defer client.mutex.Unlock()
+	return append([]Source(nil), client.sources...)
 }
 
 // Close stops listening.
-func (c *Client) Close() error {
-	activeMu.Lock()
-	defer activeMu.Unlock()
-	c.mu.Lock()
-	if c.closed {
-		c.mu.Unlock()
+func (client *Client) Close() error {
+	activeMutex.Lock()
+	defer activeMutex.Unlock()
+	client.mutex.Lock()
+	if client.closed {
+		client.mutex.Unlock()
 		return nil
 	}
-	c.closed = true
-	c.mu.Unlock()
+	client.closed = true
+	client.mutex.Unlock()
 	C.pl_midi_close()
-	if active == c {
+	if active == client {
 		active = nil
 	}
 	return nil
@@ -145,35 +145,35 @@ func (c *Client) Close() error {
 func RunLoop() { C.pl_midi_run() }
 
 func current() *Client {
-	activeMu.Lock()
-	defer activeMu.Unlock()
+	activeMutex.Lock()
+	defer activeMutex.Unlock()
 	return active
 }
 
 //export goMIDIEvent
-func goMIDIEvent(src C.uint32_t, status, d1, d2 C.uint8_t) {
-	c := current()
-	if c == nil {
+func goMIDIEvent(sourceID C.uint32_t, status, first, second C.uint8_t) {
+	client := current()
+	if client == nil {
 		return
 	}
-	at := time.Now()
-	c.mu.Lock()
-	s, ok := c.connected[int32(src)]
-	cb := c.onEvent
-	closed := c.closed
-	c.mu.Unlock()
-	if closed || cb == nil {
+	pressedAt := time.Now()
+	client.mutex.Lock()
+	source, ok := client.connected[int32(sourceID)]
+	notify := client.onEvent
+	closed := client.closed
+	client.mutex.Unlock()
+	if closed || notify == nil {
 		return
 	}
 	if !ok {
-		s = Source{ID: int32(src)}
+		source = Source{ID: int32(sourceID)}
 	}
-	cb(Event{Source: s, Msg: Decode(byte(status), byte(d1), byte(d2)), At: at})
+	notify(Event{Source: source, Message: Decode(byte(status), byte(first), byte(second)), At: pressedAt})
 }
 
 //export goMIDISetupChanged
 func goMIDISetupChanged() {
-	if c := current(); c != nil {
-		c.Refresh()
+	if client := current(); client != nil {
+		client.Refresh()
 	}
 }

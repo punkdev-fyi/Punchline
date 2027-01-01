@@ -28,14 +28,14 @@ const (
 type CommandKind int
 
 const (
-	CmdNone CommandKind = iota
-	CmdToggleHotkeys
-	CmdRebind
-	CmdSelectCamera
-	CmdToggleStartup
-	CmdOpenFolder
-	CmdOpenPermissions
-	CmdQuit
+	CommandNone CommandKind = iota
+	CommandToggleHotkeys
+	CommandRebind
+	CommandSelectCamera
+	CommandToggleStartup
+	CommandOpenFolder
+	CommandOpenPermissions
+	CommandQuit
 )
 
 // Command is the action attached to a menu item.
@@ -45,14 +45,14 @@ type Command struct {
 	Camera camera.DeviceID
 }
 
-// Item is one menu entry.
-type Item struct {
+// Entry is one menu entry.
+type Entry struct {
 	Kind     ItemKind
 	Text     string
 	Checked  bool
 	Disabled bool
-	Cmd      Command
-	Children []Item
+	Command  Command
+	Children []Entry
 }
 
 // StartupState describes start-at-login for the menu.
@@ -83,93 +83,93 @@ type PermissionState struct {
 	Text    string
 }
 
-func sep() Item { return Item{Kind: KindSeparator} }
+func separator() Entry { return Entry{Kind: KindSeparator} }
 
-func label(s string) Item { return Item{Kind: KindLabel, Text: s, Disabled: true} }
+func label(text string) Entry { return Entry{Kind: KindLabel, Text: text, Disabled: true} }
 
 // BuildMenu returns the tray / menu bar menu for a snapshot.
-func BuildMenu(sn app.Snapshot, st StartupState, perm PermissionState, m MIDIState) []Item {
-	items := []Item{label(product.DisplayName), label(CameraLine(sn))}
-	if l := midiLine(sn.Bindings, m); l != "" {
-		items = append(items, label(l))
+func BuildMenu(snapshot app.Snapshot, state StartupState, permission PermissionState, midiState MIDIState) []Entry {
+	items := []Entry{label(product.DisplayName), label(CameraLine(snapshot))}
+	if offered := midiLine(snapshot.Bindings, midiState); offered != "" {
+		items = append(items, label(offered))
 	}
-	if perm.Missing {
-		items = append(items, Item{Kind: KindCommand, Text: perm.Text, Cmd: Command{Kind: CmdOpenPermissions}})
+	if permission.Missing {
+		items = append(items, Entry{Kind: KindCommand, Text: permission.Text, Command: Command{Kind: CommandOpenPermissions}})
 	}
-	if sn.HotkeyProblem != "" {
-		items = append(items, label("Hotkey problem: "+truncate(sn.HotkeyProblem, 70)))
+	if snapshot.HotkeyProblem != "" {
+		items = append(items, label("Hotkey problem: "+truncate(snapshot.HotkeyProblem, 70)))
 	}
-	if sn.SaveProblem != "" {
-		items = append(items, label("Settings not saved: "+truncate(sn.SaveProblem, 66)))
+	if snapshot.SaveProblem != "" {
+		items = append(items, label("Settings not saved: "+truncate(snapshot.SaveProblem, 66)))
 	}
-	if showChooser(sn) {
-		var sub []Item
-		for _, c := range sn.Cameras {
-			t := c.Info.Name
-			if !c.Present {
-				t += " (disconnected)"
+	if showChooser(snapshot) {
+		var submenu []Entry
+		for _, choice := range snapshot.Cameras {
+			name := choice.Info.Name
+			if !choice.Present {
+				name += " (disconnected)"
 			}
-			sub = append(sub, Item{
-				Kind: KindCommand, Text: t, Checked: c.Selected, Disabled: !c.Present,
-				Cmd: Command{Kind: CmdSelectCamera, Camera: c.Info.ID},
+			submenu = append(submenu, Entry{
+				Kind: KindCommand, Text: name, Checked: choice.Selected, Disabled: !choice.Present,
+				Command: Command{Kind: CommandSelectCamera, Camera: choice.Info.ID},
 			})
 		}
-		items = append(items, Item{Kind: KindSubmenu, Text: "Select Camera", Children: sub})
+		items = append(items, Entry{Kind: KindSubmenu, Text: "Select Camera", Children: submenu})
 	}
-	items = append(items, sep(),
-		Item{Kind: KindCommand, Text: "Hotkeys Enabled", Checked: sn.Enabled,
-			Disabled: sn.Rebinding, Cmd: Command{Kind: CmdToggleHotkeys}})
-	for _, l := range actionEntries(sn) {
-		a := l.Action
-		if sn.Rebinding && sn.RebindAction == a {
-			items = append(items, label(fmt.Sprintf("%s: press a key now (Esc cancels)", a)))
+	items = append(items, separator(),
+		Entry{Kind: KindCommand, Text: "Hotkeys Enabled", Checked: snapshot.Enabled,
+			Disabled: snapshot.Rebinding, Command: Command{Kind: CommandToggleHotkeys}})
+	for _, offered := range actionEntries(snapshot) {
+		action := offered.Action
+		if snapshot.Rebinding && snapshot.RebindAction == action {
+			items = append(items, label(fmt.Sprintf("%s: press a key now (Esc cancels)", action)))
 			continue
 		}
-		items = append(items, Item{
-			Kind: KindCommand, Text: fmt.Sprintf("Rebind %s%s (%s)…", a, magText(l.Magnification), sn.Bindings.Get(a)),
-			Disabled: sn.Rebinding, Cmd: Command{Kind: CmdRebind, Action: a},
+		items = append(items, Entry{
+			Kind: KindCommand, Text: fmt.Sprintf("Rebind %s%s (%s)…", action, magnificationText(offered.Magnification), snapshot.Bindings.Get(action)),
+			Disabled: snapshot.Rebinding, Command: Command{Kind: CommandRebind, Action: action},
 		})
 	}
 	startText := "Start at Login"
-	if st.Note != "" {
-		startText += " (" + st.Note + ")"
+	if state.Note != "" {
+		startText += " (" + state.Note + ")"
 	}
-	items = append(items, sep(),
-		Item{Kind: KindCommand, Text: startText, Checked: st.Enabled, Disabled: !st.Available,
-			Cmd: Command{Kind: CmdToggleStartup}},
-		Item{Kind: KindCommand, Text: "Open Settings Folder", Cmd: Command{Kind: CmdOpenFolder}},
-		sep(),
-		Item{Kind: KindCommand, Text: "Quit", Cmd: Command{Kind: CmdQuit}},
+	items = append(items, separator(),
+		Entry{Kind: KindCommand, Text: startText, Checked: state.Enabled, Disabled: !state.Available,
+			Command: Command{Kind: CommandToggleStartup}},
+		Entry{Kind: KindCommand, Text: "Open Settings Folder", Command: Command{Kind: CommandOpenFolder}},
+		separator(),
+		Entry{Kind: KindCommand, Text: "Quit", Command: Command{Kind: CommandQuit}},
 	)
 	return items
 }
 
 // actionEntries is the selected camera's actions; before the core reports
 // any, Normal and Close-Up.
-func actionEntries(sn app.Snapshot) []app.ActionEntry {
-	if len(sn.Actions) > 0 {
-		return sn.Actions
+func actionEntries(snapshot app.Snapshot) []app.ActionEntry {
+	if len(snapshot.Actions) > 0 {
+		return snapshot.Actions
 	}
 	return []app.ActionEntry{{Action: hotkey.Normal}, {Action: hotkey.CloseUp}}
 }
 
-// magText formats a magnification for the menu: " 2×", " 1.5×", or ""
+// magnificationText formats a magnification for the menu: " 2×", " 1.5×", or ""
 // when unknown.
-func magText(m float64) string {
-	if m <= 0 {
+func magnificationText(magnification float64) string {
+	if magnification <= 0 {
 		return ""
 	}
-	return fmt.Sprintf(" %s×", strconv.FormatFloat(m, 'f', -1, 64))
+	return fmt.Sprintf(" %s×", strconv.FormatFloat(magnification, 'f', -1, 64))
 }
 
-func showChooser(sn app.Snapshot) bool {
-	return len(sn.Cameras) > 1 || (len(sn.Cameras) == 1 && !sn.Cameras[0].Selected)
+func showChooser(snapshot app.Snapshot) bool {
+	return len(snapshot.Cameras) > 1 || (len(snapshot.Cameras) == 1 && !snapshot.Cameras[0].Selected)
 }
 
 // CameraLine describes the camera status in one line.
-func CameraLine(sn app.Snapshot) string {
-	name := sn.Selected.Name
-	switch sn.Status {
+func CameraLine(snapshot app.Snapshot) string {
+	name := snapshot.Selected.Name
+	switch snapshot.Status {
 	case app.StatusConnected:
 		return "Camera: " + name + " (connected)"
 	case app.StatusConnecting:
@@ -178,12 +178,12 @@ func CameraLine(sn app.Snapshot) string {
 		return "Camera: " + name + " (disconnected)"
 	case app.StatusError:
 		if name == "" {
-			return "Camera error: " + truncate(sn.Detail, 60)
+			return "Camera error: " + truncate(snapshot.Detail, 60)
 		}
-		return "Camera: " + name + " (error: " + truncate(sn.Detail, 50) + ")"
+		return "Camera: " + name + " (error: " + truncate(snapshot.Detail, 50) + ")"
 	case app.StatusNoCamera:
-		if len(sn.Unsupported) > 0 {
-			return "Camera: none supported (found " + truncate(strings.Join(sn.Unsupported, ", "), 60) + ")"
+		if len(snapshot.Unsupported) > 0 {
+			return "Camera: none supported (found " + truncate(strings.Join(snapshot.Unsupported, ", "), 60) + ")"
 		}
 		return "Camera: no supported camera connected"
 	case app.StatusSelectCamera:
@@ -196,23 +196,23 @@ func CameraLine(sn app.Snapshot) string {
 const windowsHoverLimit = 127
 
 // Tooltip is the hover text within what Windows shows.
-func Tooltip(sn app.Snapshot) string { return hoverText(sn, windowsHoverLimit) }
+func Tooltip(snapshot app.Snapshot) string { return hoverText(snapshot, windowsHoverLimit) }
 
 // hoverText summarises state for the icon's hover text, within limit characters
 // when limit is above 0. Bindings that do not fit are left out as a whole, with a
 // pointer to the menu, because a list cut short reads as a complete one.
-func hoverText(sn app.Snapshot, limit int) string {
+func hoverText(snapshot app.Snapshot, limit int) string {
 	bindings := "Hotkeys disabled"
-	if sn.Enabled {
+	if snapshot.Enabled {
 		var parts []string
-		for _, l := range actionEntries(sn) {
-			name := map[hotkey.Action]string{hotkey.Normal: "normal", hotkey.Halfway: "halfway", hotkey.CloseUp: "close-up", hotkey.Tracking: "tracking", hotkey.Gestures: "gestures"}[l.Action]
-			parts = append(parts, fmt.Sprintf("%s %s", sn.Bindings.Get(l.Action), name))
+		for _, entry := range actionEntries(snapshot) {
+			name := map[hotkey.Action]string{hotkey.Normal: "normal", hotkey.Halfway: "halfway", hotkey.CloseUp: "close-up", hotkey.Tracking: "tracking", hotkey.Gestures: "gestures"}[entry.Action]
+			parts = append(parts, fmt.Sprintf("%s %s", snapshot.Bindings.Get(entry.Action), name))
 		}
 		bindings = strings.Join(parts, " · ")
 	}
-	state := product.DisplayName + "\n" + strings.TrimPrefix(CameraLine(sn), "Camera: ") + "\n"
-	if sn.HotkeyProblem != "" {
+	state := product.DisplayName + "\n" + strings.TrimPrefix(CameraLine(snapshot), "Camera: ") + "\n"
+	if snapshot.HotkeyProblem != "" {
 		state += "A hotkey could not be registered\n"
 	}
 	text := state + bindings
@@ -223,14 +223,14 @@ func hoverText(sn app.Snapshot, limit int) string {
 }
 
 // Armed reports whether a press would zoom now (drives the icon style).
-func Armed(sn app.Snapshot) bool {
-	return sn.Enabled && sn.Status == app.StatusConnected && sn.HotkeyProblem == ""
+func Armed(snapshot app.Snapshot) bool {
+	return snapshot.Enabled && snapshot.Status == app.StatusConnected && snapshot.HotkeyProblem == ""
 }
 
-func truncate(s string, n int) string {
-	r := []rune(s)
-	if len(r) <= n {
-		return s
+func truncate(text string, limit int) string {
+	characters := []rune(text)
+	if len(characters) <= limit {
+		return text
 	}
-	return string(r[:n-1]) + "…"
+	return string(characters[:limit-1]) + "…"
 }

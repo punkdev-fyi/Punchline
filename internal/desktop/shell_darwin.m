@@ -35,19 +35,19 @@ static IONotificationPortRef gUSBPort;
 	goTerminate(); // logout / restart / shutdown
 	return NSTerminateNow;
 }
-- (void)windowDidResignKey:(NSNotification *)n {
+- (void)windowDidResignKey:(NSNotification *)notification {
 	if (gCapturing) goCaptureCancel();
 }
-- (BOOL)windowShouldClose:(NSWindow *)w {
+- (BOOL)windowShouldClose:(NSWindow *)window {
 	if (gCapturing) goCaptureCancel();
 	return YES;
 }
 @end
 
-static OSStatus hotKeyHandler(EventHandlerCallRef next, EventRef ev, void *ud) {
-	EventHotKeyID hk;
-	if (GetEventParameter(ev, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof hk, NULL, &hk) == noErr)
-		goHotkey(hk.id);
+static OSStatus hotKeyHandler(EventHandlerCallRef next, EventRef event, void *context) {
+	EventHotKeyID hotKey;
+	if (GetEventParameter(event, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof hotKey, NULL, &hotKey) == noErr)
+		goHotkey(hotKey.id);
 	return noErr;
 }
 
@@ -66,9 +66,9 @@ void pl_app_init(void) {
 	EventTypeSpec spec = {kEventClassKeyboard, kEventHotKeyPressed};
 	InstallApplicationEventHandler(NewEventHandlerUPP(hotKeyHandler), 1, &spec, NULL, NULL);
 
-	gMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *e) {
-		if (!gCapturing) return e;
-		if (!e.isARepeat) goCaptureKey(e.keyCode);
+	gMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown handler:^NSEvent *(NSEvent *event) {
+		if (!gCapturing) return event;
+		if (!event.isARepeat) goCaptureKey(event.keyCode);
 		return nil; // swallowed
 	}];
 }
@@ -85,10 +85,10 @@ void pl_app_stop(void) {
 	}
 	[NSApp stop:nil];
 	// stop: takes effect after the next event; post one so run returns now.
-	NSEvent *e = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
+	NSEvent *wakeUp = [NSEvent otherEventWithType:NSEventTypeApplicationDefined location:NSZeroPoint
 	                           modifierFlags:0 timestamp:0 windowNumber:0 context:nil
 	                                 subtype:0 data1:0 data2:0];
-	[NSApp postEvent:e atStart:YES];
+	[NSApp postEvent:wakeUp atStart:YES];
 }
 
 int pl_is_main(void) {
@@ -99,23 +99,23 @@ int pl_is_main(void) {
 // while the menu is open (event tracking mode), where the GCD main queue
 // does not.
 static void onMain(void (^block)(void)) {
-	CFRunLoopRef rl = CFRunLoopGetMain();
-	CFRunLoopPerformBlock(rl, kCFRunLoopCommonModes, block);
-	CFRunLoopWakeUp(rl);
+	CFRunLoopRef mainLoop = CFRunLoopGetMain();
+	CFRunLoopPerformBlock(mainLoop, kCFRunLoopCommonModes, block);
+	CFRunLoopWakeUp(mainLoop);
 }
 
-void pl_dispatch_main(uintptr_t h, int wait) {
+void pl_dispatch_main(uintptr_t call, int wait) {
 	if (wait && [NSThread isMainThread]) {
-		goMainCall(h);
+		goMainCall(call);
 		return;
 	}
 	if (!wait) {
-		onMain(^{ goMainCall(h); });
+		onMain(^{ goMainCall(call); });
 		return;
 	}
 	dispatch_semaphore_t done = dispatch_semaphore_create(0);
 	onMain(^{
-		goMainCall(h);
+		goMainCall(call);
 		dispatch_semaphore_signal(done);
 	});
 	dispatch_semaphore_wait(done, DISPATCH_TIME_FOREVER);
@@ -128,18 +128,18 @@ void pl_after(double seconds, int token) {
 	});
 }
 
-void pl_set_icon(const void *rgba, int px, double points, const char *tooltip) {
+void pl_set_icon(const void *pixels, int sidePixels, double points, const char *tooltip) {
 	if (!gItem) return;
-	NSBitmapImageRep *rep = [[NSBitmapImageRep alloc]
-		initWithBitmapDataPlanes:NULL pixelsWide:px pixelsHigh:px bitsPerSample:8 samplesPerPixel:4
+	NSBitmapImageRep *bitmap = [[NSBitmapImageRep alloc]
+		initWithBitmapDataPlanes:NULL pixelsWide:sidePixels pixelsHigh:sidePixels bitsPerSample:8 samplesPerPixel:4
 		                hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace
-		             bytesPerRow:px * 4 bitsPerPixel:32];
-	memcpy(rep.bitmapData, rgba, (size_t)px * px * 4);
-	rep.size = NSMakeSize(points, points);
-	NSImage *img = [[NSImage alloc] initWithSize:NSMakeSize(points, points)];
-	[img addRepresentation:rep];
-	img.template = NO; // keep Thyme's colours
-	gItem.button.image = img;
+		             bytesPerRow:sidePixels * 4 bitsPerPixel:32];
+	memcpy(bitmap.bitmapData, pixels, (size_t)sidePixels * sidePixels * 4);
+	bitmap.size = NSMakeSize(points, points);
+	NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(points, points)];
+	[image addRepresentation:bitmap];
+	image.template = NO; // keep Thyme's colours
+	gItem.button.image = image;
 	gItem.button.toolTip = [NSString stringWithUTF8String:tooltip];
 }
 
@@ -147,42 +147,42 @@ void pl_open_menu(void) {
 	if (gItem) [gItem.button performClick:nil];
 }
 
-void *pl_menu_add(void *m, int kind, const char *text, int checked, int disabled, int tag) {
-	NSMenu *menu = (__bridge NSMenu *)m;
+void *pl_menu_add(void *nativeMenu, int kind, const char *text, int checked, int disabled, int tag) {
+	NSMenu *menu = (__bridge NSMenu *)nativeMenu;
 	if (kind == 2) {
 		[menu addItem:[NSMenuItem separatorItem]];
 		return NULL;
 	}
-	NSMenuItem *it = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:text]
+	NSMenuItem *entry = [[NSMenuItem alloc] initWithTitle:[NSString stringWithUTF8String:text]
 	                                            action:NULL keyEquivalent:@""];
-	it.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
-	it.enabled = !disabled;
+	entry.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
+	entry.enabled = !disabled;
 	if (kind == 1) {
-		it.target = gDelegate;
-		it.action = @selector(menuAction:);
-		it.tag = tag;
+		entry.target = gDelegate;
+		entry.action = @selector(menuAction:);
+		entry.tag = tag;
 	}
-	[menu addItem:it];
+	[menu addItem:entry];
 	if (kind == 3) {
-		NSMenu *sub = [[NSMenu alloc] initWithTitle:@""];
-		sub.autoenablesItems = NO;
-		it.submenu = sub;
-		return (__bridge void *)sub; // owned by the item, which the menu owns
+		NSMenu *submenu = [[NSMenu alloc] initWithTitle:@""];
+		submenu.autoenablesItems = NO;
+		entry.submenu = submenu;
+		return (__bridge void *)submenu; // owned by the item, which the menu owns
 	}
 	return NULL;
 }
 
-int pl_hotkey_register(int keycode, uint32_t id, void **ref) {
-	EventHotKeyID hk = {'PNCH', id};
-	EventHotKeyRef r = NULL;
-	OSStatus st = RegisterEventHotKey((UInt32)keycode, 0, hk, GetApplicationEventTarget(),
-	                                  kEventHotKeyExclusive, &r);
-	*ref = r;
-	return (int)st;
+int pl_hotkey_register(int keycode, uint32_t id, void **reference) {
+	EventHotKeyID hotKey = {'PNCH', id};
+	EventHotKeyRef registered = NULL;
+	OSStatus status = RegisterEventHotKey((UInt32)keycode, 0, hotKey, GetApplicationEventTarget(),
+	                                  kEventHotKeyExclusive, &registered);
+	*reference = registered;
+	return (int)status;
 }
 
-void pl_hotkey_unregister(void *ref) {
-	if (ref) UnregisterEventHotKey((EventHotKeyRef)ref);
+void pl_hotkey_unregister(void *reference) {
+	if (reference) UnregisterEventHotKey((EventHotKeyRef)reference);
 }
 
 void pl_capture_show(const char *title, const char *text) {
@@ -243,13 +243,13 @@ int pl_login_item_refused(const char *launchAgentPath) {
 
 void pl_open_login_items(void) { [SMAppService openSystemSettingsLoginItems]; }
 
-static void drain(io_iterator_t it) {
-	io_object_t o;
-	while ((o = IOIteratorNext(it))) IOObjectRelease(o);
+static void drain(io_iterator_t services) {
+	io_object_t service;
+	while ((service = IOIteratorNext(services))) IOObjectRelease(service);
 }
 
-static void usbChanged(void *ref, io_iterator_t it) {
-	drain(it); // re-arms the notification
+static void usbChanged(void *context, io_iterator_t services) {
+	drain(services); // re-arms the notification
 	goUSBChanged();
 }
 

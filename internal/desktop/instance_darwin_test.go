@@ -14,25 +14,25 @@ import (
 
 func TestSingleInstanceLock(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "Punchline") // created on demand
-	f, held, err := tryLock(dir)
-	if err != nil || held || f == nil {
-		t.Fatal(f, held, err)
+	file, held, err := tryLock(dir)
+	if err != nil || held || file == nil {
+		t.Fatal(file, held, err)
 	}
-	b, _ := os.ReadFile(lockPath(dir))
-	if strings.TrimSpace(string(b)) != strconv.Itoa(os.Getpid()) {
-		t.Fatalf("lock file holds %q", b)
+	content, _ := os.ReadFile(lockPath(dir))
+	if strings.TrimSpace(string(content)) != strconv.Itoa(os.Getpid()) {
+		t.Fatalf("lock file holds %q", content)
 	}
 	// flock is per open file, so a second open in this process conflicts
 	// just as a second launch would.
-	if g, held, err := tryLock(dir); err != nil || !held || g != nil {
-		t.Fatal("second lock not refused", g, held, err)
+	if again, held, err := tryLock(dir); err != nil || !held || again != nil {
+		t.Fatal("second lock not refused", again, held, err)
 	}
-	f.Close()
-	g, held, err := tryLock(dir)
+	file.Close()
+	again, held, err := tryLock(dir)
 	if err != nil || held {
 		t.Fatal("lock not released on close", held, err)
 	}
-	g.Close()
+	again.Close()
 }
 
 func TestSignalRunning(t *testing.T) {
@@ -48,16 +48,16 @@ func TestSignalRunning(t *testing.T) {
 	if signalRunning(dir, 0) {
 		t.Fatal("signalled itself")
 	}
-	cmd := exec.Command("sleep", "30")
-	if err := cmd.Start(); err != nil {
+	command := exec.Command("sleep", "30")
+	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer cmd.Process.Kill()
-	os.WriteFile(lockPath(dir), []byte(strconv.Itoa(cmd.Process.Pid)+"\n"), 0o600)
+	defer command.Process.Kill()
+	os.WriteFile(lockPath(dir), []byte(strconv.Itoa(command.Process.Pid)+"\n"), 0o600)
 	if !signalRunning(dir, syscall.SIGTERM) {
 		t.Fatal("did not signal the holder")
 	}
-	if err := cmd.Wait(); err == nil || !strings.Contains(err.Error(), "terminated") {
+	if err := command.Wait(); err == nil || !strings.Contains(err.Error(), "terminated") {
 		t.Fatalf("holder not terminated: %v", err)
 	}
 }
@@ -65,33 +65,33 @@ func TestSignalRunning(t *testing.T) {
 func TestStartupToggleWritesAndRemovesLaunchAgent(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
-	exe := "/Users/someone/Applications/Punchline.app/Contents/MacOS/punchline"
-	if st := startupState(exe); st.Enabled || !st.Available {
-		t.Fatalf("initial %+v", st)
+	executable := "/Users/someone/Applications/Punchline.app/Contents/MacOS/punchline"
+	if state := startupState(executable); state.Enabled || !state.Available {
+		t.Fatalf("initial %+v", state)
 	}
-	if err := setStartup(exe, true); err != nil {
+	if err := setStartup(executable, true); err != nil {
 		t.Fatal(err)
 	}
-	p := filepath.Join(home, "Library", "LaunchAgents", "com.thescottbot.punchline.plist")
-	b, err := os.ReadFile(p)
-	if err != nil || string(b) != string(launchAgentPlist(exe)) {
-		t.Fatalf("plist %v:\n%s", err, b)
+	path := filepath.Join(home, "Library", "LaunchAgents", "com.thescottbot.punchline.plist")
+	content, err := os.ReadFile(path)
+	if err != nil || string(content) != string(launchAgentPlist(executable)) {
+		t.Fatalf("plist %v:\n%s", err, content)
 	}
-	if !startupState(exe).Enabled {
+	if !startupState(executable).Enabled {
 		t.Fatal("not reported enabled")
 	}
-	if err := setStartup(exe, true); err != nil { // idempotent
+	if err := setStartup(executable, true); err != nil { // idempotent
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ { // disabling twice is fine
-		if err := setStartup(exe, false); err != nil {
+		if err := setStartup(executable, false); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(p); !os.IsNotExist(err) || startupState(exe).Enabled {
+	if _, err := os.Stat(path); !os.IsNotExist(err) || startupState(executable).Enabled {
 		t.Fatal("plist not removed")
 	}
-	entries, _ := os.ReadDir(filepath.Dir(p))
+	entries, _ := os.ReadDir(filepath.Dir(path))
 	if len(entries) != 0 {
 		t.Fatalf("leftovers %v", entries)
 	}
@@ -99,16 +99,16 @@ func TestStartupToggleWritesAndRemovesLaunchAgent(t *testing.T) {
 
 func TestStartupRefusesTemporaryBuild(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
-	tmp := filepath.Join(os.TempDir(), "go-build1", "exe", "punchline")
-	if st := startupState(tmp); st.Available || st.Note == "" {
-		t.Fatalf("%+v", st)
+	temporary := filepath.Join(os.TempDir(), "go-build1", "exe", "punchline")
+	if state := startupState(temporary); state.Available || state.Note == "" {
+		t.Fatalf("%+v", state)
 	}
-	if err := setStartup(tmp, true); err == nil {
+	if err := setStartup(temporary, true); err == nil {
 		t.Fatal("registered a temporary build")
 	}
-	for _, p := range []string{"/tmp/x/punchline", "/private/tmp/x/punchline"} {
-		if !isTemporary(p) {
-			t.Errorf("%s not temporary", p)
+	for _, path := range []string{"/tmp/x/punchline", "/private/tmp/x/punchline"} {
+		if !isTemporary(path) {
+			t.Errorf("%s not temporary", path)
 		}
 	}
 }

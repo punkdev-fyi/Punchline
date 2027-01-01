@@ -48,16 +48,16 @@ type VendorMode struct {
 
 // capability is what the model offers on this platform. Tracking and gestures
 // need vendor controls, which not every platform's backend can reach.
-func (a *Adapter) capability(m Model) camera.ZoomCapability {
+func (adapter *Adapter) capability(model Model) camera.ZoomCapability {
 	vendorControls := false
-	if backend, ok := a.backend.(uvc.VendorControlBackend); ok {
+	if backend, ok := adapter.backend.(uvc.VendorControlBackend); ok {
 		vendorControls = backend.SupportsVendorControls()
 	}
 	return camera.ZoomCapability{
-		MaxMagnification:     m.MaxMagnification,
-		HalfwayMagnification: m.HalfwayMagnification,
-		Tracking:             vendorControls && m.Tracking != nil,
-		Gestures:             vendorControls && m.Gestures != nil,
+		MaxMagnification:     model.MaxMagnification,
+		HalfwayMagnification: model.HalfwayMagnification,
+		Tracking:             vendorControls && model.Tracking != nil,
+		Gestures:             vendorControls && model.Gestures != nil,
 	}
 }
 
@@ -73,19 +73,19 @@ func New(name string, backend uvc.Backend, models ...Model) *Adapter {
 	return &Adapter{name: name, backend: backend, models: models}
 }
 
-func (a *Adapter) Name() string { return a.name }
+func (adapter *Adapter) Name() string { return adapter.name }
 
-func (a *Adapter) match(n uvc.Node) (Model, bool) {
-	for _, m := range a.models {
-		if n.VendorID == m.VendorID && n.ProductID == m.ProductID {
-			return m, true
+func (adapter *Adapter) match(node uvc.Node) (Model, bool) {
+	for _, model := range adapter.models {
+		if node.VendorID == model.VendorID && node.ProductID == model.ProductID {
+			return model, true
 		}
 	}
 	return Model{}, false
 }
 
-func (a *Adapter) id(n uvc.Node) camera.DeviceID {
-	return camera.DeviceID(a.name + ":" + n.StableID)
+func (adapter *Adapter) id(node uvc.Node) camera.DeviceID {
+	return camera.DeviceID(adapter.name + ":" + node.StableID)
 }
 
 type found struct {
@@ -94,229 +94,229 @@ type found struct {
 	info  camera.DeviceInfo
 }
 
-func (a *Adapter) scan() ([]found, error) {
-	nodes, err := a.backend.Enumerate()
+func (adapter *Adapter) scan() ([]found, error) {
+	nodes, err := adapter.backend.Enumerate()
 	if err != nil {
 		return nil, err
 	}
-	var out []found
+	var matches []found
 	count := map[string]int{}
-	for _, n := range nodes {
-		m, ok := a.match(n)
+	for _, node := range nodes {
+		model, ok := adapter.match(node)
 		if !ok {
 			continue
 		}
-		count[m.Name]++
-		name := m.Name
-		if count[m.Name] > 1 {
-			name = fmt.Sprintf("%s (%d)", m.Name, count[m.Name])
+		count[model.Name]++
+		name := model.Name
+		if count[model.Name] > 1 {
+			name = fmt.Sprintf("%s (%d)", model.Name, count[model.Name])
 		}
-		info := camera.DeviceInfo{ID: a.id(n), Name: name, Model: m.Name, Adapter: a.name, Zoom: a.capability(m), Attachment: n.Path}
-		if n.PortID != "" {
-			info.PortID = camera.DeviceID(a.name + ":" + n.PortID)
+		info := camera.DeviceInfo{ID: adapter.id(node), Name: name, Model: model.Name, Adapter: adapter.name, Zoom: adapter.capability(model), Attachment: node.Path}
+		if node.PortID != "" {
+			info.PortID = camera.DeviceID(adapter.name + ":" + node.PortID)
 		}
-		out = append(out, found{n, m, info})
+		matches = append(matches, found{node, model, info})
 	}
-	return out, nil
+	return matches, nil
 }
 
-func (a *Adapter) Discover() ([]camera.DeviceInfo, error) {
-	fs, err := a.scan()
+func (adapter *Adapter) Discover() ([]camera.DeviceInfo, error) {
+	matches, err := adapter.scan()
 	if err != nil {
 		return nil, err
 	}
-	out := make([]camera.DeviceInfo, len(fs))
-	for i, f := range fs {
-		out[i] = f.info
+	found := make([]camera.DeviceInfo, len(matches))
+	for i, match := range matches {
+		found[i] = match.info
 	}
-	return out, nil
+	return found, nil
 }
 
-func (a *Adapter) Open(id camera.DeviceID) (camera.Device, error) {
-	fs, err := a.scan()
+func (adapter *Adapter) Open(id camera.DeviceID) (camera.Device, error) {
+	matches, err := adapter.scan()
 	if err != nil {
 		return nil, err
 	}
-	for _, f := range fs {
-		if f.info.ID != id {
+	for _, match := range matches {
+		if match.info.ID != id {
 			continue
 		}
-		m, info := f.model, f.info
-		c, err := a.backend.Open(f.node.Path)
+		model, info := match.model, match.info
+		control, err := adapter.backend.Open(match.node.Path)
 		if err != nil {
-			return nil, fmt.Errorf("open %s: %w", m.Name, err)
+			return nil, fmt.Errorf("open %s: %w", model.Name, err)
 		}
-		ur, err := c.ZoomRange()
-		r := zoom.Range(ur)
-		if err != nil || !r.Valid() {
-			c.Close()
-			return nil, fmt.Errorf("%s: %w (range %+v, %v)", m.Name, camera.ErrZoomUnsupported, ur, err)
+		advertised, err := control.ZoomRange()
+		limits := zoom.Range(advertised)
+		if err != nil || !limits.Valid() {
+			control.Close()
+			return nil, fmt.Errorf("%s: %w (range %+v, %v)", model.Name, camera.ErrZoomUnsupported, advertised, err)
 		}
-		return &device{info: info, model: m, ctl: c, r: r}, nil
+		return &device{info: info, model: model, control: control, limits: limits}, nil
 	}
 	return nil, fmt.Errorf("%s: %w", id, camera.ErrNotFound)
 }
 
 type device struct {
-	mu       sync.Mutex
+	mutex    sync.Mutex
 	info     camera.DeviceInfo
 	model    Model
-	ctl      uvc.Control
-	r        zoom.Range
+	control  uvc.Control
+	limits   zoom.Range
 	units    map[string]uint8 // vendor extension units by GUID, found on first use
 	gestures byte             // gesture bits to restore when switching gestures on
 }
 
-func (d *device) Info() camera.DeviceInfo { return d.info }
+func (opened *device) Info() camera.DeviceInfo { return opened.info }
 
-func (d *device) Capability() camera.ZoomCapability {
-	c := d.info.Zoom // the same answer as at discovery
-	c.Description = fmt.Sprintf("UVC zoom raw %d..%d step %d default %d = 1x..%gx",
-		d.r.Min, d.r.Max, d.r.Step, d.r.Default, d.model.MaxMagnification)
-	if c.HalfwayMagnification > 0 {
-		c.Description += fmt.Sprintf(", halfway %gx", c.HalfwayMagnification)
+func (opened *device) Capability() camera.ZoomCapability {
+	capability := opened.info.Zoom // the same answer as at discovery
+	capability.Description = fmt.Sprintf("UVC zoom raw %d..%d step %d default %d = 1x..%gx",
+		opened.limits.Min, opened.limits.Max, opened.limits.Step, opened.limits.Default, opened.model.MaxMagnification)
+	if capability.HalfwayMagnification > 0 {
+		capability.Description += fmt.Sprintf(", halfway %gx", capability.HalfwayMagnification)
 	}
-	return c
+	return capability
 }
 
-func (d *device) SetMagnification(mag float64) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	return d.ctl.SetZoom(zoom.ToRaw(mag, d.model.MaxMagnification, d.r))
+func (opened *device) SetMagnification(magnification float64) error {
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	return opened.control.SetZoom(zoom.ToRaw(magnification, opened.model.MaxMagnification, opened.limits))
 }
 
-func (d *device) Magnification() (float64, error) {
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	v, err := d.ctl.Zoom()
+func (opened *device) Magnification() (float64, error) {
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	value, err := opened.control.Zoom()
 	if err != nil {
 		return 0, err
 	}
-	return zoom.FromRaw(v, d.model.MaxMagnification, d.r), nil
+	return zoom.FromRaw(value, opened.model.MaxMagnification, opened.limits), nil
 }
 
 // SetTracking sets the model's vendor mode control to tracking on or off
 // (camera.Tracker). The camera takes up to a second to switch; this returns
 // once the command is accepted, without waiting.
-func (d *device) SetTracking(on bool) error {
-	vm := d.model.Tracking
-	if vm == nil {
+func (opened *device) SetTracking(on bool) error {
+	mode := opened.model.Tracking
+	if mode == nil {
 		return camera.ErrUnsupported
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	unit, cur, err := d.readVendor(vm.GUID, vm.Selector, 2)
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	unit, current, err := opened.readVendor(mode.GUID, mode.Selector, 2)
 	if err != nil {
 		return err
 	}
-	return d.writeMode(unit, cur, on)
+	return opened.writeMode(unit, current, on)
 }
 
 // ToggleTracking reads the current mode and sets the opposite
 // (camera.Tracker). Any mode other than tracking (normal, whiteboard...)
 // counts as off, so a press always ends up somewhere predictable.
-func (d *device) ToggleTracking() (bool, error) {
-	vm := d.model.Tracking
-	if vm == nil {
+func (opened *device) ToggleTracking() (bool, error) {
+	mode := opened.model.Tracking
+	if mode == nil {
 		return false, camera.ErrUnsupported
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	unit, cur, err := d.readVendor(vm.GUID, vm.Selector, 2)
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	unit, current, err := opened.readVendor(mode.GUID, mode.Selector, 2)
 	if err != nil {
 		return false, err
 	}
-	if cur[0] == vm.Switching {
+	if current[0] == mode.Switching {
 		return false, camera.ErrBusy
 	}
-	on := cur[0] != vm.On[0]
-	return on, d.writeMode(unit, cur, on)
+	on := current[0] != mode.On[0]
+	return on, opened.writeMode(unit, current, on)
 }
 
-// writeMode writes cur back with bytes 0-1 set for tracking on or off.
-// Callers hold d.mu.
-func (d *device) writeMode(unit uint8, cur []byte, on bool) error {
-	vm := d.model.Tracking
-	b := vm.Off
+// writeMode writes current back with bytes 0-1 set for tracking on or off.
+// Callers hold the device's mutex.
+func (opened *device) writeMode(unit uint8, current []byte, on bool) error {
+	mode := opened.model.Tracking
+	encoded := mode.Off
 	if on {
-		b = vm.On
+		encoded = mode.On
 	}
-	next := append([]byte(nil), cur...)
-	next[0], next[1] = b[0], b[1]
-	return d.ctl.(uvc.ExtensionWriter).Write(unit, vm.Selector, next)
+	next := append([]byte(nil), current...)
+	next[0], next[1] = encoded[0], encoded[1]
+	return opened.control.(uvc.ExtensionWriter).Write(unit, mode.Selector, next)
 }
 
 // ToggleGestures reads the camera's gesture bits (camera.GestureController):
 // if any gesture is on it switches them all off and remembers which were on;
 // if all are off it switches the remembered ones (initially all) back on.
-func (d *device) ToggleGestures() (bool, error) {
-	gm := d.model.Gestures
-	if gm == nil {
+func (opened *device) ToggleGestures() (bool, error) {
+	gestures := opened.model.Gestures
+	if gestures == nil {
 		return false, camera.ErrUnsupported
 	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	unit, cur, err := d.readVendor(gm.GUID, gm.Selector, 1)
+	opened.mutex.Lock()
+	defer opened.mutex.Unlock()
+	unit, current, err := opened.readVendor(gestures.GUID, gestures.Selector, 1)
 	if err != nil {
 		return false, err
 	}
-	next := append([]byte(nil), cur...)
-	on := cur[0] == 0
+	next := append([]byte(nil), current...)
+	on := current[0] == 0
 	if on {
-		next[0] = d.gestures
+		next[0] = opened.gestures
 		if next[0] == 0 {
-			next[0] = gm.All
+			next[0] = gestures.All
 		}
 	} else {
-		d.gestures = cur[0]
+		opened.gestures = current[0]
 		next[0] = 0
 	}
-	return on, d.ctl.(uvc.ExtensionWriter).Write(unit, gm.Selector, next)
+	return on, opened.control.(uvc.ExtensionWriter).Write(unit, gestures.Selector, next)
 }
 
 // readVendor returns a vendor extension unit control's unit ID and whole
-// current value, which must be at least minLen bytes. Callers hold d.mu.
-func (d *device) readVendor(guid string, sel uint8, minLen int) (uint8, []byte, error) {
-	in, ok1 := d.ctl.(uvc.Inspector)
-	_, ok2 := d.ctl.(uvc.ExtensionWriter)
-	if !ok1 || !ok2 {
-		return 0, nil, fmt.Errorf("%s: vendor controls not available on this platform: %w", d.model.Name, camera.ErrUnsupported)
+// current value, which must be at least minLength bytes. Callers hold the device's mutex.
+func (opened *device) readVendor(guid string, selector uint8, minLength int) (uint8, []byte, error) {
+	inspector, lengthKnown := opened.control.(uvc.Inspector)
+	_, valueKnown := opened.control.(uvc.ExtensionWriter)
+	if !lengthKnown || !valueKnown {
+		return 0, nil, fmt.Errorf("%s: vendor controls not available on this platform: %w", opened.model.Name, camera.ErrUnsupported)
 	}
-	unit, ok := d.units[guid]
+	unit, ok := opened.units[guid]
 	if !ok {
-		cs, err := in.Controls()
+		advertised, err := inspector.Controls()
 		if err != nil {
 			return 0, nil, err
 		}
-		for _, e := range cs.Extensions {
-			if e.GUID == guid {
-				unit, ok = e.Unit, true
+		for _, extension := range advertised.Extensions {
+			if extension.GUID == guid {
+				unit, ok = extension.Unit, true
 			}
 		}
 		if !ok {
-			return 0, nil, fmt.Errorf("%s: no extension unit %s: %w", d.model.Name, guid, camera.ErrUnsupported)
+			return 0, nil, fmt.Errorf("%s: no extension unit %s: %w", opened.model.Name, guid, camera.ErrUnsupported)
 		}
-		if d.units == nil {
-			d.units = map[string]uint8{}
+		if opened.units == nil {
+			opened.units = map[string]uint8{}
 		}
-		d.units[guid] = unit
+		opened.units[guid] = unit
 	}
-	l, err := in.Read(unit, sel, uvc.GetLen, 2)
-	if err != nil || len(l) < 2 {
-		return 0, nil, fmt.Errorf("%s: control %d/%d size: %v", d.model.Name, unit, sel, err)
+	length, err := inspector.Read(unit, selector, uvc.GetLen, 2)
+	if err != nil || len(length) < 2 {
+		return 0, nil, fmt.Errorf("%s: control %d/%d size: %v", opened.model.Name, unit, selector, err)
 	}
-	size := int(l[0]) | int(l[1])<<8
-	if size < minLen {
-		return 0, nil, fmt.Errorf("%s: control %d/%d is %d bytes", d.model.Name, unit, sel, size)
+	size := int(length[0]) | int(length[1])<<8
+	if size < minLength {
+		return 0, nil, fmt.Errorf("%s: control %d/%d is %d bytes", opened.model.Name, unit, selector, size)
 	}
-	cur, err := in.Read(unit, sel, uvc.GetCur, size)
-	if err != nil || len(cur) != size {
-		return 0, nil, fmt.Errorf("%s: reading control %d/%d: %v (%d of %d bytes)", d.model.Name, unit, sel, err, len(cur), size)
+	current, err := inspector.Read(unit, selector, uvc.GetCur, size)
+	if err != nil || len(current) != size {
+		return 0, nil, fmt.Errorf("%s: reading control %d/%d: %v (%d of %d bytes)", opened.model.Name, unit, selector, err, len(current), size)
 	}
-	return unit, cur, nil
+	return unit, current, nil
 }
 
-func (d *device) Close() error { return d.ctl.Close() }
+func (opened *device) Close() error { return opened.control.Close() }
 
 // Unsupported names the connected USB cameras that are none of the models.
 // A failed look names none: the adapters report the same failure.

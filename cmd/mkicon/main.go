@@ -17,8 +17,8 @@ import (
 
 // iconset lists the files iconutil expects: each point size at 1x and 2x.
 var iconset = []struct {
-	name string
-	px   int
+	name   string
+	pixels int
 }{
 	{"icon_16x16.png", 16}, {"icon_16x16@2x.png", 32},
 	{"icon_32x32.png", 32}, {"icon_32x32@2x.png", 64},
@@ -28,9 +28,9 @@ var iconset = []struct {
 }
 
 func main() {
-	out := flag.String("out", "AppIcon.iconset", "directory to write (created; must end in .iconset for iconutil)")
+	folder := flag.String("out", "AppIcon.iconset", "directory to write (created; must end in .iconset for iconutil)")
 	flag.Parse()
-	if err := write(*out); err != nil {
+	if err := write(*folder); err != nil {
 		fmt.Fprintln(os.Stderr, "mkicon:", err)
 		os.Exit(1)
 	}
@@ -40,17 +40,17 @@ func write(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	for _, f := range iconset {
-		w, err := os.Create(filepath.Join(dir, f.name))
+	for _, image := range iconset {
+		file, err := os.Create(filepath.Join(dir, image.name))
 		if err != nil {
 			return err
 		}
-		err = png.Encode(w, icon.AppIcon(f.px))
-		if cerr := w.Close(); err == nil {
-			err = cerr
+		err = png.Encode(file, icon.AppIcon(image.pixels))
+		if closeError := file.Close(); err == nil {
+			err = closeError
 		}
 		if err != nil {
-			return fmt.Errorf("%s: %w", f.name, err)
+			return fmt.Errorf("%s: %w", image.name, err)
 		}
 	}
 	return nil

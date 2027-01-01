@@ -26,10 +26,10 @@ const (
 var Actions = []Action{Normal, Halfway, CloseUp, Tracking, Gestures}
 
 // IsZoom reports whether a sets a zoom level (rather than a camera feature).
-func (a Action) IsZoom() bool { return a == Normal || a == Halfway || a == CloseUp }
+func (action Action) IsZoom() bool { return action == Normal || action == Halfway || action == CloseUp }
 
-func (a Action) String() string {
-	switch a {
+func (action Action) String() string {
+	switch action {
 	case Normal:
 		return "Normal Zoom"
 	case Halfway:
@@ -41,7 +41,7 @@ func (a Action) String() string {
 	case Gestures:
 		return "Gestures On/Off"
 	}
-	return fmt.Sprintf("Action(%d)", int(a))
+	return fmt.Sprintf("Action(%d)", int(action))
 }
 
 // Key is a binding: a canonical, platform-neutral key name such as "F13",
@@ -65,28 +65,28 @@ var supported = buildSupported()
 const keypadEnter Key = "NumEnter"
 
 var lookup = func() map[string]Key {
-	m := make(map[string]Key, len(supported)+1)
-	for _, k := range append(Supported(), keypadEnter) {
-		m[strings.ToLower(string(k))] = k
+	table := make(map[string]Key, len(supported)+1)
+	for _, key := range append(Supported(), keypadEnter) {
+		table[strings.ToLower(string(key))] = key
 	}
-	return m
+	return table
 }()
 
 func buildSupported() []Key {
-	var ks []Key
+	var keys []Key
 	for i := 1; i <= 24; i++ {
-		ks = append(ks, Key(fmt.Sprintf("F%d", i)))
+		keys = append(keys, Key(fmt.Sprintf("F%d", i)))
 	}
-	for c := 'A'; c <= 'Z'; c++ {
-		ks = append(ks, Key(string(c)))
+	for character := 'A'; character <= 'Z'; character++ {
+		keys = append(keys, Key(string(character)))
 	}
-	for c := '0'; c <= '9'; c++ {
-		ks = append(ks, Key(string(c)))
+	for character := '0'; character <= '9'; character++ {
+		keys = append(keys, Key(string(character)))
 	}
-	for c := '0'; c <= '9'; c++ {
-		ks = append(ks, Key("Num"+string(c)))
+	for character := '0'; character <= '9'; character++ {
+		keys = append(keys, Key("Num"+string(character)))
 	}
-	ks = append(ks,
+	keys = append(keys,
 		"NumMultiply", "NumAdd", "NumSubtract", "NumDecimal", "NumDivide",
 		"Space", "Tab", "Enter", "Backspace",
 		"Insert", "Delete", "Home", "End", "PageUp", "PageDown",
@@ -97,7 +97,7 @@ func buildSupported() []Key {
 		"VolumeMute", "VolumeDown", "VolumeUp",
 		"MediaNext", "MediaPrevious", "MediaStop", "MediaPlayPause",
 	)
-	return ks
+	return keys
 }
 
 // Supported returns the bindable keyboard keys, in a stable order, less the one
@@ -107,21 +107,21 @@ func Supported() []Key { return append([]Key(nil), supported...) }
 // Parse returns the canonical binding for a case-insensitive key name or
 // MIDI trigger ("midi cc 1/32", "MIDI Note 10 36").
 func Parse(name string) (Key, bool) {
-	if t, ok := parseMIDI(name); ok {
-		return t.Key(), true
+	if trigger, ok := parseMIDI(name); ok {
+		return trigger.Key(), true
 	}
-	k, ok := lookup[strings.ToLower(strings.TrimSpace(name))]
-	return k, ok
+	key, ok := lookup[strings.ToLower(strings.TrimSpace(name))]
+	return key, ok
 }
 
-// IsSupported reports whether k is a canonical binding: a keyboard key or a
+// IsSupported reports whether key is a canonical binding: a keyboard key or a
 // MIDI trigger.
-func IsSupported(k Key) bool {
-	if t, ok := parseMIDI(string(k)); ok {
-		return t.Key() == k
+func IsSupported(key Key) bool {
+	if trigger, ok := parseMIDI(string(key)); ok {
+		return trigger.Key() == key
 	}
-	c, ok := lookup[strings.ToLower(string(k))]
-	return ok && c == k
+	candidate, ok := lookup[strings.ToLower(string(key))]
+	return ok && candidate == key
 }
 
 // MIDITrigger is a MIDI message that triggers an action when pressed: a
@@ -134,36 +134,36 @@ type MIDITrigger struct {
 }
 
 // Key returns the trigger's canonical binding, e.g. "MIDI CC 1/32".
-func (t MIDITrigger) Key() Key {
+func (trigger MIDITrigger) Key() Key {
 	kind := "CC"
-	if t.Note {
+	if trigger.Note {
 		kind = "Note"
 	}
-	return Key(fmt.Sprintf("MIDI %s %d/%d", kind, t.Channel, t.Number))
+	return Key(fmt.Sprintf("MIDI %s %d/%d", kind, trigger.Channel, trigger.Number))
 }
 
 // MIDI returns the trigger a binding names, if it is a MIDI binding.
-func (k Key) MIDI() (MIDITrigger, bool) {
-	if t, ok := parseMIDI(string(k)); ok && t.Key() == k {
-		return t, true
+func (key Key) MIDI() (MIDITrigger, bool) {
+	if trigger, ok := parseMIDI(string(key)); ok && trigger.Key() == key {
+		return trigger, true
 	}
 	return MIDITrigger{}, false
 }
 
-// IsMIDI reports whether k is a MIDI binding (not a keyboard key).
-func (k Key) IsMIDI() bool { _, ok := k.MIDI(); return ok }
+// IsMIDI reports whether key is a MIDI binding (not a keyboard key).
+func (key Key) IsMIDI() bool { _, ok := key.MIDI(); return ok }
 
-func parseMIDI(s string) (MIDITrigger, bool) {
-	f := strings.Fields(strings.ToLower(strings.ReplaceAll(s, "/", " ")))
-	if len(f) != 4 || f[0] != "midi" || (f[1] != "cc" && f[1] != "note") {
+func parseMIDI(text string) (MIDITrigger, bool) {
+	fields := strings.Fields(strings.ToLower(strings.ReplaceAll(text, "/", " ")))
+	if len(fields) != 4 || fields[0] != "midi" || (fields[1] != "cc" && fields[1] != "note") {
 		return MIDITrigger{}, false
 	}
-	ch, err1 := strconv.Atoi(f[2])
-	n, err2 := strconv.Atoi(f[3])
-	if err1 != nil || err2 != nil || ch < 1 || ch > 16 || n < 0 || n > 127 {
+	channel, channelError := strconv.Atoi(fields[2])
+	number, numberError := strconv.Atoi(fields[3])
+	if channelError != nil || numberError != nil || channel < 1 || channel > 16 || number < 0 || number > 127 {
 		return MIDITrigger{}, false
 	}
-	return MIDITrigger{Note: f[1] == "note", Channel: uint8(ch), Number: uint8(n)}, true
+	return MIDITrigger{Note: fields[1] == "note", Channel: uint8(channel), Number: uint8(number)}, true
 }
 
 // Bindings holds the key for each action.
@@ -183,61 +183,61 @@ func DefaultBindings() Bindings {
 }
 
 // Get returns the key bound to a.
-func (b Bindings) Get(a Action) Key {
-	switch a {
+func (bindings Bindings) Get(action Action) Key {
+	switch action {
 	case CloseUp:
-		return b.CloseUp
+		return bindings.CloseUp
 	case Halfway:
-		return b.Halfway
+		return bindings.Halfway
 	case Tracking:
-		return b.Tracking
+		return bindings.Tracking
 	case Gestures:
-		return b.Gestures
+		return bindings.Gestures
 	}
-	return b.Normal
+	return bindings.Normal
 }
 
-// With returns a copy of b with a bound to k.
-func (b Bindings) With(a Action, k Key) Bindings {
-	switch a {
+// With returns a copy of the bindings with action bound to key.
+func (bindings Bindings) With(action Action, key Key) Bindings {
+	switch action {
 	case CloseUp:
-		b.CloseUp = k
+		bindings.CloseUp = key
 	case Halfway:
-		b.Halfway = k
+		bindings.Halfway = key
 	case Tracking:
-		b.Tracking = k
+		bindings.Tracking = key
 	case Gestures:
-		b.Gestures = k
+		bindings.Gestures = key
 	default:
-		b.Normal = k
+		bindings.Normal = key
 	}
-	return b
+	return bindings
 }
 
 // Validate checks every key is supported and no key is bound twice.
-func (b Bindings) Validate() error {
+func (bindings Bindings) Validate() error {
 	seen := map[Key]Action{}
-	for _, a := range Actions {
-		k := b.Get(a)
-		if !IsSupported(k) {
-			return fmt.Errorf("%s: %q: %w", a, k, ErrUnsupportedKey)
+	for _, action := range Actions {
+		key := bindings.Get(action)
+		if !IsSupported(key) {
+			return fmt.Errorf("%s: %q: %w", action, key, ErrUnsupportedKey)
 		}
-		if o, dup := seen[k]; dup {
-			return fmt.Errorf("%s is bound to both %s and %s: %w", k, o, a, ErrDuplicate)
+		if other, taken := seen[key]; taken {
+			return fmt.Errorf("%s is bound to both %s and %s: %w", key, other, action, ErrDuplicate)
 		}
-		seen[k] = a
+		seen[key] = action
 	}
 	return nil
 }
 
-// CheckRebind validates binding a to k given the current bindings.
-func CheckRebind(b Bindings, a Action, k Key) error {
-	if k == Cancel || !IsSupported(k) {
-		return fmt.Errorf("%s: %w", k, ErrUnsupportedKey)
+// CheckRebind validates binding action to key given the current bindings.
+func CheckRebind(bindings Bindings, action Action, key Key) error {
+	if key == Cancel || !IsSupported(key) {
+		return fmt.Errorf("%s: %w", key, ErrUnsupportedKey)
 	}
-	for _, o := range Actions {
-		if o != a && b.Get(o) == k {
-			return fmt.Errorf("%s is already bound to %s: %w", k, o, ErrDuplicate)
+	for _, other := range Actions {
+		if other != action && bindings.Get(other) == key {
+			return fmt.Errorf("%s is already bound to %s: %w", key, other, ErrDuplicate)
 		}
 	}
 	return nil

@@ -14,16 +14,16 @@ const (
 	Inactive              // disabled, or no camera
 )
 
-type rgb struct{ r, g, b float64 }
+type linearColour struct{ red, green, blue float64 }
 
-func hex(v uint32) rgb {
-	return rgb{float64(v>>16&0xff) / 255, float64(v>>8&0xff) / 255, float64(v&0xff) / 255}
+func hex(rawValue uint32) linearColour {
+	return linearColour{float64(rawValue>>16&0xff) / 255, float64(rawValue>>8&0xff) / 255, float64(rawValue&0xff) / 255}
 }
 
 // Thyme's theme: PanelFill, Outline, TimeText.
 var (
 	panelFill = hex(0x12131c)
-	palette   = map[Style][2]rgb{
+	palette   = map[Style][2]linearColour{
 		//        outline          glyph
 		Active:   {hex(0xf59ef3), hex(0xf894f8)},
 		Inactive: {hex(0x5c4f63), hex(0x6e6175)},
@@ -32,80 +32,80 @@ var (
 
 // Render returns size*size pixels, top-down rows, 4 bytes per pixel in
 // B, G, R, A order with straight (non-premultiplied) alpha.
-func Render(size int, st Style) []byte {
-	out := make([]byte, size*size*4)
+func Render(size int, style Style) []byte {
+	pixels := make([]byte, size*size*4)
 	if size <= 0 {
-		return out
+		return pixels
 	}
-	pal, ok := palette[st]
+	colours, ok := palette[style]
 	if !ok {
-		pal = palette[Inactive]
+		colours = palette[Inactive]
 	}
-	s := float64(size)
-	half := s/2 - 0.5
-	corner := 0.22 * s
-	outline := math.Max(1, s/16)
+	side := float64(size)
+	half := side/2 - 0.5
+	corner := 0.22 * side
+	outline := math.Max(1, side/16)
 
-	cx, cy := 0.44*s, 0.44*s
-	rad := 0.19 * s
-	ring := math.Max(1.3, 0.08*s)
-	handle := math.Max(1.7, 0.11*s)
+	centreX, centreY := 0.44*side, 0.44*side
+	radius := 0.19 * side
+	ring := math.Max(1.3, 0.08*side)
+	grip := math.Max(1.7, 0.11*side)
 	// The handle starts half its width outside the ring's centre line, so its
 	// rounded end reaches the ring but never crosses into the lens.
-	hstart := rad + handle/2
-	hx0, hy0 := cx+hstart*0.7071, cy+hstart*0.7071
-	hx1, hy1 := 0.73*s, 0.73*s
+	handleStart := radius + grip/2
+	gripStartX, gripStartY := centreX+handleStart*0.7071, centreY+handleStart*0.7071
+	gripEndX, gripEndY := 0.73*side, 0.73*side
 
-	const ss = 4
+	const samples = 4
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
-			var ar, ag, ab, aa float64
-			for sy := 0; sy < ss; sy++ {
-				for sx := 0; sx < ss; sx++ {
-					px := float64(x) + (float64(sx)+0.5)/ss
-					py := float64(y) + (float64(sy)+0.5)/ss
-					dTile := roundRect(px-s/2, py-s/2, half, corner)
-					if dTile > 0 {
+			var redSum, greenSum, blueSum, alphaSum float64
+			for sampleY := 0; sampleY < samples; sampleY++ {
+				for sampleX := 0; sampleX < samples; sampleX++ {
+					pointX := float64(x) + (float64(sampleX)+0.5)/samples
+					pointY := float64(y) + (float64(sampleY)+0.5)/samples
+					tileDistance := roundRect(pointX-side/2, pointY-side/2, half, corner)
+					if tileDistance > 0 {
 						continue
 					}
-					c := panelFill
-					if dTile > -outline {
-						c = pal[0]
+					colour := panelFill
+					if tileDistance > -outline {
+						colour = colours[0]
 					}
-					dGlyph := math.Min(
-						math.Abs(math.Hypot(px-cx, py-cy)-rad)-ring/2,
-						segDist(px, py, hx0, hy0, hx1, hy1)-handle/2)
-					if dGlyph <= 0 {
-						c = pal[1]
+					glyphDistance := math.Min(
+						math.Abs(math.Hypot(pointX-centreX, pointY-centreY)-radius)-ring/2,
+						distanceToSegment(pointX, pointY, gripStartX, gripStartY, gripEndX, gripEndY)-grip/2)
+					if glyphDistance <= 0 {
+						colour = colours[1]
 					}
-					ar += c.r
-					ag += c.g
-					ab += c.b
-					aa++
+					redSum += colour.red
+					greenSum += colour.green
+					blueSum += colour.blue
+					alphaSum++
 				}
 			}
-			i := (y*size + x) * 4
-			if aa > 0 {
-				out[i+0] = byte(math.Round(ab / aa * 255))
-				out[i+1] = byte(math.Round(ag / aa * 255))
-				out[i+2] = byte(math.Round(ar / aa * 255))
+			offset := (y*size + x) * 4
+			if alphaSum > 0 {
+				pixels[offset+0] = byte(math.Round(blueSum / alphaSum * 255))
+				pixels[offset+1] = byte(math.Round(greenSum / alphaSum * 255))
+				pixels[offset+2] = byte(math.Round(redSum / alphaSum * 255))
 			}
-			out[i+3] = byte(math.Round(aa / (ss * ss) * 255))
+			pixels[offset+3] = byte(math.Round(alphaSum / (samples * samples) * 255))
 		}
 	}
-	return out
+	return pixels
 }
 
-// roundRect is the signed distance from (x, y), relative to the centre, to a
-// square of half-size h with corner radius r.
-func roundRect(x, y, h, r float64) float64 {
-	qx, qy := math.Abs(x)-(h-r), math.Abs(y)-(h-r)
-	return math.Hypot(math.Max(qx, 0), math.Max(qy, 0)) + math.Min(math.Max(qx, qy), 0) - r
+// roundRect is the signed distance from a point, relative to the centre, to a
+// square of halfSize with corners of the given radius.
+func roundRect(pointX, pointY, halfSize, radius float64) float64 {
+	distanceX, distanceY := math.Abs(pointX)-(halfSize-radius), math.Abs(pointY)-(halfSize-radius)
+	return math.Hypot(math.Max(distanceX, 0), math.Max(distanceY, 0)) + math.Min(math.Max(distanceX, distanceY), 0) - radius
 }
 
-func segDist(px, py, x0, y0, x1, y1 float64) float64 {
-	dx, dy := x1-x0, y1-y0
-	t := ((px-x0)*dx + (py-y0)*dy) / (dx*dx + dy*dy)
-	t = math.Max(0, math.Min(1, t))
-	return math.Hypot(px-(x0+t*dx), py-(y0+t*dy))
+func distanceToSegment(pointX, pointY, startX, startY, endX, endY float64) float64 {
+	deltaX, deltaY := endX-startX, endY-startY
+	along := ((pointX-startX)*deltaX + (pointY-startY)*deltaY) / (deltaX*deltaX + deltaY*deltaY)
+	along = math.Max(0, math.Min(1, along))
+	return math.Hypot(pointX-(startX+along*deltaX), pointY-(startY+along*deltaY))
 }

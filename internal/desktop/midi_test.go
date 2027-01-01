@@ -9,26 +9,28 @@ import (
 	"github.com/thescottbot/punchline/internal/midi"
 )
 
-func midiEv(s, d1, d2 byte) midi.Event { return midi.Event{Msg: midi.Decode(s, d1, d2)} }
+func midiEvent(status, first, second byte) midi.Event {
+	return midi.Event{Message: midi.Decode(status, first, second)}
+}
 
 func TestMIDIBindingAndCapturable(t *testing.T) {
 	cases := []struct {
-		in      midi.Event
+		event   midi.Event
 		key     hotkey.Key
 		ok, cap bool
 	}{
-		{midiEv(0xb0, 32, 127), "MIDI CC 1/32", true, true}, // RØDECaster pad press
-		{midiEv(0xb0, 32, 0), "MIDI CC 1/32", true, false},  // its release
-		{midiEv(0xb5, 15, 4), "MIDI CC 6/15", true, false},  // the knob seen in the probe
-		{midiEv(0x99, 36, 100), "MIDI Note 10/36", true, true},
-		{midiEv(0x89, 36, 0), "MIDI Note 10/36", true, false},
-		{midiEv(0xc0, 1, 0), "", false, false},
-		{midiEv(0xf8, 0, 0), "", false, false},
+		{midiEvent(0xb0, 32, 127), "MIDI CC 1/32", true, true}, // RØDECaster pad press
+		{midiEvent(0xb0, 32, 0), "MIDI CC 1/32", true, false},  // its release
+		{midiEvent(0xb5, 15, 4), "MIDI CC 6/15", true, false},  // the knob seen in the probe
+		{midiEvent(0x99, 36, 100), "MIDI Note 10/36", true, true},
+		{midiEvent(0x89, 36, 0), "MIDI Note 10/36", true, false},
+		{midiEvent(0xc0, 1, 0), "", false, false},
+		{midiEvent(0xf8, 0, 0), "", false, false},
 	}
-	for _, c := range cases {
-		k, ok := midiBinding(c.in.Msg)
-		if k != c.key || ok != c.ok || midiCapturable(c.in.Msg) != c.cap {
-			t.Errorf("%v: got %q %v cap %v", c.in.Msg, k, ok, midiCapturable(c.in.Msg))
+	for _, candidate := range cases {
+		bound, ok := midiBinding(candidate.event.Message)
+		if bound != candidate.key || ok != candidate.ok || midiCapturable(candidate.event.Message) != candidate.cap {
+			t.Errorf("%v: got %q %v cap %v", candidate.event.Message, bound, ok, midiCapturable(candidate.event.Message))
 		}
 	}
 }
@@ -36,63 +38,66 @@ func TestMIDIBindingAndCapturable(t *testing.T) {
 // The router against a real core: presses zoom, a rebind captures a pad but
 // not a knob, releases do nothing.
 func TestMIDIRouter(t *testing.T) {
-	r := newShellRig(t)
-	r.rb.midi = true
-	r.cam.Add("a", "Cam", 4)
-	r.core.Rescan()
-	var ui []func()
+	bench := newShellRig(t)
+	bench.rebind.midi = true
+	bench.camera.Add("a", "Cam", 4)
+	bench.core.Rescan()
+	var queued []func()
 	router := midiRouter{
-		core:   r.core,
-		onUI:   func(f func()) { ui = append(ui, f) },
-		rebind: func(k hotkey.Key) { r.rb.Captured(k, true, 0) },
+		core:   bench.core,
+		onUI:   func(action func()) { queued = append(queued, action) },
+		rebind: func(key hotkey.Key) { bench.rebind.Captured(key, true, 0) },
 	}
 	runUI := func() {
-		for _, f := range ui {
-			f()
+		for _, action := range queued {
+			action()
 		}
-		ui = nil
+		queued = nil
 	}
 
 	// Bind Close-Up to a pad. A knob turned while the prompt is up is ignored.
-	r.rb.Start(hotkey.CloseUp)
-	if e := r.ui.last(); !strings.Contains(e.text, "key or MIDI pad") {
-		t.Fatalf("prompt %q", e.text)
+	bench.rebind.Start(hotkey.CloseUp)
+	if event := bench.prompts.last(); !strings.Contains(event.text, "key or MIDI pad") {
+		t.Fatalf("prompt %q", event.text)
 	}
-	router.Event(midiEv(0xb5, 15, 4))
-	router.Event(midiEv(0xb0, 32, 0)) // a release
-	if len(ui) != 0 {
+	router.Event(midiEvent(0xb5, 15, 4))
+	router.Event(midiEvent(0xb0, 32, 0)) // a release
+	if len(queued) != 0 {
 		t.Fatal("knob or release handed to the rebind")
 	}
-	router.Event(midiEv(0xb0, 32, 127))
+	router.Event(midiEvent(0xb0, 32, 127))
 	runUI()
-	if e := r.ui.last(); e.title != "Rebound" || e.text != "Close-Up is now MIDI CC 1/32." {
-		t.Fatalf("%+v", e)
+	if event := bench.prompts.last(); event.title != "Rebound" || event.text != "Close-Up is now MIDI CC 1/32." {
+		t.Fatalf("%+v", event)
 	}
-	if _, ok := r.table.regs[hotkey.CloseUp]; ok {
+	if _, ok := bench.table.entries[hotkey.CloseUp]; ok {
 		t.Fatal("close-up hot key still registered")
 	}
 
 	// Now the pad zooms, straight through the core (no UI hop).
-	waitFor(t, func() bool { return len(r.cam.Calls("a")) >= 1 })
-	before := len(r.cam.Calls("a"))
-	router.Event(midiEv(0xb0, 32, 127))
-	if len(ui) != 0 {
+	waitFor(t, func() bool { return len(bench.camera.Calls("a")) >= 1 })
+	before := len(bench.camera.Calls("a"))
+	router.Event(midiEvent(0xb0, 32, 127))
+	if len(queued) != 0 {
 		t.Fatal("press went through the UI thread")
 	}
-	waitFor(t, func() bool { c := r.cam.Calls("a"); return len(c) == before+1 && c[len(c)-1] == 4 })
-	router.Event(midiEv(0xb0, 32, 0))   // release: nothing
-	router.Event(midiEv(0xb0, 33, 127)) // unbound pad: nothing
+	waitFor(t, func() bool {
+		commands := bench.camera.Calls("a")
+		return len(commands) == before+1 && commands[len(commands)-1] == 4
+	})
+	router.Event(midiEvent(0xb0, 32, 0))   // release: nothing
+	router.Event(midiEvent(0xb0, 33, 127)) // unbound pad: nothing
 	time.Sleep(20 * time.Millisecond)
-	if len(r.cam.Calls("a")) != before+1 {
+	if len(bench.camera.Calls("a")) != before+1 {
 		t.Fatal("release or unbound pad zoomed")
 	}
 
 	// Binding a second action to the same pad is refused.
-	r.rb.Start(hotkey.Normal)
-	router.Event(midiEv(0xb0, 32, 127))
+	bench.rebind.Start(hotkey.Normal)
+	router.Event(midiEvent(0xb0, 32, 127))
 	runUI()
-	if e := r.ui.last(); e.title != "Rebind failed" {
-		t.Fatalf("%+v", e)
+	if event := bench.prompts.last(); event.title != "Rebind failed" {
+		t.Fatalf("%+v", event)
 	}
 }
 
@@ -100,29 +105,29 @@ func TestMIDILine(t *testing.T) {
 	keys := hotkey.DefaultBindings()
 	pad := keys.With(hotkey.CloseUp, "MIDI CC 1/32")
 	cases := []struct {
-		b    hotkey.Bindings
-		m    MIDIState
-		want string
+		bindings hotkey.Bindings
+		state    MIDIState
+		want     string
 	}{
 		{keys, MIDIState{}, ""},
 		{pad, MIDIState{}, "MIDI: not available on this platform yet"},
 		{keys, MIDIState{Supported: true}, ""},
 		{pad, MIDIState{Supported: true}, "MIDI: no input connected"},
 		{keys, MIDIState{Supported: true, Sources: []string{"RODECaster Pro II"}}, "MIDI: RODECaster Pro II"},
-		{pad, MIDIState{Supported: true, Err: "OSStatus -1"}, "MIDI error: OSStatus -1"},
+		{pad, MIDIState{Supported: true, Fault: "OSStatus -1"}, "MIDI error: OSStatus -1"},
 	}
-	for _, c := range cases {
-		if got := midiLine(c.b, c.m); got != c.want {
-			t.Errorf("%+v %+v: got %q want %q", c.b, c.m, got, c.want)
+	for _, example := range cases {
+		if got := midiLine(example.bindings, example.state); got != example.want {
+			t.Errorf("%+v %+v: got %q want %q", example.bindings, example.state, got, example.want)
 		}
 	}
-	sn := base()
-	sn.Bindings = pad
-	items := BuildMenu(sn, StartupState{}, PermissionState{}, MIDIState{Supported: true, Sources: []string{"RODECaster Pro II"}})
+	snapshot := base()
+	snapshot.Bindings = pad
+	items := BuildMenu(snapshot, StartupState{}, PermissionState{}, MIDIState{Supported: true, Sources: []string{"RODECaster Pro II"}})
 	if items[2].Text != "MIDI: RODECaster Pro II" {
 		t.Errorf("menu line %q", items[2].Text)
 	}
-	if rb := find(items, CmdRebind); !strings.Contains(rb[len(rb)-1].Text, "(MIDI CC 1/32)") {
-		t.Errorf("%+v", rb)
+	if entries := find(items, CommandRebind); !strings.Contains(entries[len(entries)-1].Text, "(MIDI CC 1/32)") {
+		t.Errorf("%+v", entries)
 	}
 }

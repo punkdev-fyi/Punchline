@@ -16,73 +16,73 @@ import (
 // pin the per-model numbers the menu and hotkeys depend on.
 func TestModels(t *testing.T) {
 	cases := []struct {
-		name        string
-		adapter     func(uvc.Backend) camera.Adapter
-		vid, pid    uint16
-		raw         uvc.Range
-		max, half   float64
-		wantID      string
-		rawAtLevels map[float64]int32
+		name            string
+		adapter         func(uvc.Backend) camera.Adapter
+		vendor, product uint16
+		raw             uvc.Range
+		max, half       float64
+		wantID          string
+		rawAtLevels     map[float64]int32
 	}{
 		{
-			name: "Insta360 Link 2 Pro", adapter: insta360.New, vid: 0x2e1a, pid: 0x4c06,
+			name: "Insta360 Link 2 Pro", adapter: insta360.New, vendor: 0x2e1a, product: 0x4c06,
 			raw: uvc.Range{Min: 100, Max: 400, Step: 1, Default: 100}, max: 4, half: 2,
 			wantID:      "insta360:2e1a:4c06",
 			rawAtLevels: map[float64]int32{1: 100, 2: 200, 4: 400},
 		},
 		{
-			name: "Anker PowerConf C200", adapter: powerconf.New, vid: 0x291a, pid: 0x3369,
+			name: "Anker PowerConf C200", adapter: powerconf.New, vendor: 0x291a, product: 0x3369,
 			raw: uvc.Range{Min: 100, Max: 400, Step: 1, Default: 100}, max: 4, half: 0,
 			wantID:      "powerconf:291a:3369:SER",
 			rawAtLevels: map[float64]int32{1: 100, 4: 400},
 		},
 		{
-			name: "Logitech StreamCam", adapter: streamcam.New, vid: 0x046d, pid: 0x0893,
+			name: "Logitech StreamCam", adapter: streamcam.New, vendor: 0x046d, product: 0x0893,
 			raw: uvc.Range{Min: 100, Max: 200, Step: 1, Default: 100}, max: 2, half: 0,
 			wantID:      "streamcam:046d:0893:SER",
 			rawAtLevels: map[float64]int32{1: 100, 2: 200},
 		},
 	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			stable := c.wantID[len(c.adapter(&uvcfake.Backend{}).Name())+1:]
-			fb := &uvcfake.Backend{
+	for _, example := range cases {
+		t.Run(example.name, func(t *testing.T) {
+			stable := example.wantID[len(example.adapter(&uvcfake.Backend{}).Name())+1:]
+			backend := &uvcfake.Backend{
 				Nodes: []uvc.Node{
 					{Path: "other", Name: "Something else", VendorID: 0x1234, ProductID: 0x5678, StableID: "1234:5678:X"},
-					{Path: "cam", Name: c.name, VendorID: c.vid, ProductID: c.pid, StableID: stable},
+					{Path: "cam", Name: example.name, VendorID: example.vendor, ProductID: example.product, StableID: stable},
 				},
-				Range: c.raw,
+				Range: example.raw,
 			}
-			a := c.adapter(fb)
-			infos, err := a.Discover()
+			opened := example.adapter(backend)
+			infos, err := opened.Discover()
 			if err != nil || len(infos) != 1 {
 				t.Fatalf("discover: %v %+v", err, infos)
 			}
 			info := infos[0]
-			if string(info.ID) != c.wantID || info.Model != c.name {
+			if string(info.ID) != example.wantID || info.Model != example.name {
 				t.Errorf("info %+v", info)
 			}
-			if info.Zoom.MaxMagnification != c.max || info.Zoom.HalfwayMagnification != c.half {
-				t.Errorf("discovered zoom %+v; want max %g halfway %g", info.Zoom, c.max, c.half)
+			if info.Zoom.MaxMagnification != example.max || info.Zoom.HalfwayMagnification != example.half {
+				t.Errorf("discovered zoom %+v; want max %g halfway %g", info.Zoom, example.max, example.half)
 			}
-			d, err := a.Open(info.ID)
+			device, err := opened.Open(info.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer d.Close()
-			if cp := d.Capability(); cp.MaxMagnification != c.max || cp.HalfwayMagnification != c.half {
-				t.Errorf("capability %+v", cp)
+			defer device.Close()
+			if capability := device.Capability(); capability.MaxMagnification != example.max || capability.HalfwayMagnification != example.half {
+				t.Errorf("capability %+v", capability)
 			}
-			for mag, want := range c.rawAtLevels {
-				before := len(fb.Sets())
-				if err := d.SetMagnification(mag); err != nil {
+			for level, want := range example.rawAtLevels {
+				before := len(backend.Sets())
+				if err := device.SetMagnification(level); err != nil {
 					t.Fatal(err)
 				}
-				if got := fb.Sets()[before]; got != want {
-					t.Errorf("%gx -> raw %d; want %d", mag, got, want)
+				if got := backend.Sets()[before]; got != want {
+					t.Errorf("%gx -> raw %d; want %d", level, got, want)
 				}
-				if m, _ := d.Magnification(); m != mag {
-					t.Errorf("read back %gx; want %gx", m, mag)
+				if magnification, _ := device.Magnification(); magnification != level {
+					t.Errorf("read back %gx; want %gx", magnification, level)
 				}
 			}
 		})
@@ -91,8 +91,8 @@ func TestModels(t *testing.T) {
 
 func TestAllModelsWiredIn(t *testing.T) {
 	got := map[string]bool{}
-	for _, a := range adapters() {
-		got[a.Name()] = true
+	for _, adapter := range adapters() {
+		got[adapter.Name()] = true
 	}
 	for _, want := range []string{"powerconf", "streamcam", "insta360"} {
 		if !got[want] {
@@ -109,31 +109,31 @@ func TestInsta360Tracking(t *testing.T) {
 	mode := make([]byte, 61) // the Link 2 Pro's size on firmware v0.2.9.8
 	copy(mode[38:], []byte{0x62, 0xff, 0xff, 0xff, 0x0a})
 	mode[60] = 0x01
-	fb := &uvcfake.Backend{
-		Nodes:      []uvc.Node{{Path: "cam", Name: "Insta360 Link 2 Pro", VendorID: 0x2e1a, ProductID: 0x4c06, StableID: "2e1a:4c06"}},
-		Range:      uvc.Range{Min: 100, Max: 400, Step: 1, Default: 100},
-		Extensions: []uvc.Extension{{Unit: 10, GUID: "e307e649-4618-a3ff-82fc-2d8b5f216773"}, {Unit: 9, GUID: guid}},
-		XU:         map[[2]uint8][]byte{{9, 2}: mode},
+	backend := &uvcfake.Backend{
+		Nodes:          []uvc.Node{{Path: "cam", Name: "Insta360 Link 2 Pro", VendorID: 0x2e1a, ProductID: 0x4c06, StableID: "2e1a:4c06"}},
+		Range:          uvc.Range{Min: 100, Max: 400, Step: 1, Default: 100},
+		Extensions:     []uvc.Extension{{Unit: 10, GUID: "e307e649-4618-a3ff-82fc-2d8b5f216773"}, {Unit: 9, GUID: guid}},
+		VendorControls: map[[2]uint8][]byte{{9, 2}: mode},
 	}
-	a := insta360.New(fb)
-	infos, _ := a.Discover()
+	adapter := insta360.New(backend)
+	infos, _ := adapter.Discover()
 	if len(infos) != 1 || !infos[0].Zoom.Tracking {
 		t.Fatalf("tracking not discovered: %+v", infos)
 	}
-	d, err := a.Open(infos[0].ID)
+	device, err := adapter.Open(infos[0].ID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	tr, ok := d.(camera.Tracker)
-	if !ok || !d.Capability().Tracking {
+	tracker, ok := device.(camera.Tracker)
+	if !ok || !device.Capability().Tracking {
 		t.Fatal("device is not a Tracker")
 	}
 	for _, on := range []bool{true, false, true} {
-		if err := tr.SetTracking(on); err != nil {
+		if err := tracker.SetTracking(on); err != nil {
 			t.Fatal(err)
 		}
-		w := fb.Writes()
-		got := w[len(w)-1]
+		written := backend.Writes()
+		got := written[len(written)-1]
 		want := append([]byte(nil), mode...)
 		if on {
 			want[0] = 0x01
@@ -144,32 +144,32 @@ func TestInsta360Tracking(t *testing.T) {
 	}
 
 	// Models without a tracking control don't offer it.
-	pc := powerconf.New(&uvcfake.Backend{
+	powerConf := powerconf.New(&uvcfake.Backend{
 		Nodes: []uvc.Node{{Path: "p", VendorID: 0x291a, ProductID: 0x3369, StableID: "291a:3369:S"}},
 		Range: uvc.Range{Min: 100, Max: 400, Step: 1},
 	})
-	pinfos, _ := pc.Discover()
-	pd, _ := pc.Open(pinfos[0].ID)
-	if pinfos[0].Zoom.Tracking || pd.Capability().Tracking {
+	powerConfInfos, _ := powerConf.Discover()
+	powerConfDevice, _ := powerConf.Open(powerConfInfos[0].ID)
+	if powerConfInfos[0].Zoom.Tracking || powerConfDevice.Capability().Tracking {
 		t.Error("PowerConf reports tracking")
 	}
-	if err := pd.(camera.Tracker).SetTracking(true); !errors.Is(err, camera.ErrUnsupported) {
+	if err := powerConfDevice.(camera.Tracker).SetTracking(true); !errors.Is(err, camera.ErrUnsupported) {
 		t.Errorf("PowerConf SetTracking: %v", err)
 	}
 }
 
 func TestTrackingWithoutVendorUnit(t *testing.T) {
-	fb := &uvcfake.Backend{
+	backend := &uvcfake.Backend{
 		Nodes: []uvc.Node{{Path: "cam", VendorID: 0x2e1a, ProductID: 0x4c06, StableID: "2e1a:4c06"}},
 		Range: uvc.Range{Min: 100, Max: 400, Step: 1},
 	}
-	a := insta360.New(fb)
-	infos, _ := a.Discover()
-	d, _ := a.Open(infos[0].ID)
-	if err := d.(camera.Tracker).SetTracking(true); !errors.Is(err, camera.ErrUnsupported) {
+	adapter := insta360.New(backend)
+	infos, _ := adapter.Discover()
+	device, _ := adapter.Open(infos[0].ID)
+	if err := device.(camera.Tracker).SetTracking(true); !errors.Is(err, camera.ErrUnsupported) {
 		t.Fatalf("got %v", err)
 	}
-	if len(fb.Writes()) != 0 {
+	if len(backend.Writes()) != 0 {
 		t.Fatal("wrote without the vendor unit")
 	}
 }
@@ -179,33 +179,33 @@ func TestTrackingWithoutVendorUnit(t *testing.T) {
 // treats other modes (whiteboard...) as off.
 func TestInsta360ToggleTracking(t *testing.T) {
 	mode := make([]byte, 61)
-	fb := &uvcfake.Backend{
-		Nodes:      []uvc.Node{{Path: "cam", VendorID: 0x2e1a, ProductID: 0x4c06, StableID: "2e1a:4c06"}},
-		Range:      uvc.Range{Min: 100, Max: 400, Step: 1},
-		Extensions: []uvc.Extension{{Unit: 9, GUID: "faf1672d-b71b-4793-8c91-7b1c9b7f95f8"}},
-		XU:         map[[2]uint8][]byte{{9, 2}: mode},
+	backend := &uvcfake.Backend{
+		Nodes:          []uvc.Node{{Path: "cam", VendorID: 0x2e1a, ProductID: 0x4c06, StableID: "2e1a:4c06"}},
+		Range:          uvc.Range{Min: 100, Max: 400, Step: 1},
+		Extensions:     []uvc.Extension{{Unit: 9, GUID: "faf1672d-b71b-4793-8c91-7b1c9b7f95f8"}},
+		VendorControls: map[[2]uint8][]byte{{9, 2}: mode},
 	}
-	a := insta360.New(fb)
-	infos, _ := a.Discover()
-	d, _ := a.Open(infos[0].ID)
-	tr := d.(camera.Tracker)
-	modeByte := func() byte { w := fb.Writes(); return w[len(w)-1][0] }
+	adapter := insta360.New(backend)
+	infos, _ := adapter.Discover()
+	device, _ := adapter.Open(infos[0].ID)
+	tracker := device.(camera.Tracker)
+	modeByte := func() byte { written := backend.Writes(); return written[len(written)-1][0] }
 
-	if on, err := tr.ToggleTracking(); err != nil || !on || modeByte() != 0x01 {
+	if on, err := tracker.ToggleTracking(); err != nil || !on || modeByte() != 0x01 {
 		t.Fatalf("normal -> %v %v %02x", on, err, modeByte())
 	}
-	if on, err := tr.ToggleTracking(); err != nil || on || modeByte() != 0x00 {
+	if on, err := tracker.ToggleTracking(); err != nil || on || modeByte() != 0x00 {
 		t.Fatalf("tracking -> %v %v %02x", on, err, modeByte())
 	}
 	// Mid-switch: refused, nothing written.
-	fb.XU[[2]uint8{9, 2}][0] = 0xff
-	n := len(fb.Writes())
-	if _, err := tr.ToggleTracking(); !errors.Is(err, camera.ErrBusy) || len(fb.Writes()) != n {
-		t.Fatalf("switching: %v, %d writes", err, len(fb.Writes())-n)
+	backend.VendorControls[[2]uint8{9, 2}][0] = 0xff
+	expected := len(backend.Writes())
+	if _, err := tracker.ToggleTracking(); !errors.Is(err, camera.ErrBusy) || len(backend.Writes()) != expected {
+		t.Fatalf("switching: %v, %d writes", err, len(backend.Writes())-expected)
 	}
 	// Whiteboard (04 01) counts as not tracking: a press turns tracking on.
-	fb.XU[[2]uint8{9, 2}][0], fb.XU[[2]uint8{9, 2}][1] = 0x04, 0x01
-	if on, err := tr.ToggleTracking(); err != nil || !on || modeByte() != 0x01 {
+	backend.VendorControls[[2]uint8{9, 2}][0], backend.VendorControls[[2]uint8{9, 2}][1] = 0x04, 0x01
+	if on, err := tracker.ToggleTracking(); err != nil || !on || modeByte() != 0x01 {
 		t.Fatalf("whiteboard -> %v %v %02x", on, err, modeByte())
 	}
 }
@@ -214,39 +214,39 @@ func TestInsta360ToggleTracking(t *testing.T) {
 // on restores exactly what was on, or all three gestures the first time.
 func TestInsta360ToggleGestures(t *testing.T) {
 	const guid = "faf1672d-b71b-4793-8c91-7b1c9b7f95f8"
-	fb := &uvcfake.Backend{
-		Nodes:      []uvc.Node{{Path: "cam", VendorID: 0x2e1a, ProductID: 0x4c06, StableID: "2e1a:4c06"}},
-		Range:      uvc.Range{Min: 100, Max: 400, Step: 1},
-		Extensions: []uvc.Extension{{Unit: 9, GUID: guid}},
-		XU:         map[[2]uint8][]byte{{9, 5}: {0x0a}}, // palm (tracking) + V (whiteboard) on
+	backend := &uvcfake.Backend{
+		Nodes:          []uvc.Node{{Path: "cam", VendorID: 0x2e1a, ProductID: 0x4c06, StableID: "2e1a:4c06"}},
+		Range:          uvc.Range{Min: 100, Max: 400, Step: 1},
+		Extensions:     []uvc.Extension{{Unit: 9, GUID: guid}},
+		VendorControls: map[[2]uint8][]byte{{9, 5}: {0x0a}}, // palm (tracking) + V (whiteboard) on
 	}
-	a := insta360.New(fb)
-	infos, _ := a.Discover()
+	adapter := insta360.New(backend)
+	infos, _ := adapter.Discover()
 	if !infos[0].Zoom.Gestures {
 		t.Fatal("gestures not discovered")
 	}
-	d, _ := a.Open(infos[0].ID)
-	gc, ok := d.(camera.GestureController)
+	device, _ := adapter.Open(infos[0].ID)
+	controller, ok := device.(camera.GestureController)
 	if !ok {
 		t.Fatal("not a GestureController")
 	}
-	cur := func() byte { return fb.XU[[2]uint8{9, 5}][0] }
-	if on, err := gc.ToggleGestures(); err != nil || on || cur() != 0x00 {
-		t.Fatalf("off: %v %v %02x", on, err, cur())
+	currentMask := func() byte { return backend.VendorControls[[2]uint8{9, 5}][0] }
+	if on, err := controller.ToggleGestures(); err != nil || on || currentMask() != 0x00 {
+		t.Fatalf("off: %v %v %02x", on, err, currentMask())
 	}
-	if on, err := gc.ToggleGestures(); err != nil || !on || cur() != 0x0a {
-		t.Fatalf("on restores 0a: %v %v %02x", on, err, cur())
+	if on, err := controller.ToggleGestures(); err != nil || !on || currentMask() != 0x0a {
+		t.Fatalf("on restores 0a: %v %v %02x", on, err, currentMask())
 	}
 
 	// A fresh device finding everything off switches all three on.
-	fb.XU[[2]uint8{9, 5}] = []byte{0x00}
-	d2, _ := a.Open(infos[0].ID)
-	if on, err := d2.(camera.GestureController).ToggleGestures(); err != nil || !on || cur() != 0x0e {
-		t.Fatalf("first on: %v %v %02x", on, err, cur())
+	backend.VendorControls[[2]uint8{9, 5}] = []byte{0x00}
+	reopened, _ := adapter.Open(infos[0].ID)
+	if on, err := reopened.(camera.GestureController).ToggleGestures(); err != nil || !on || currentMask() != 0x0e {
+		t.Fatalf("first on: %v %v %02x", on, err, currentMask())
 	}
-	for _, w := range fb.Writes() {
-		if len(w) != 1 {
-			t.Fatalf("gesture write of %d bytes", len(w))
+	for _, written := range backend.Writes() {
+		if len(written) != 1 {
+			t.Fatalf("gesture write of %d bytes", len(written))
 		}
 	}
 }

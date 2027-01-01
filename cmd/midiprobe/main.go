@@ -35,83 +35,83 @@ func main() {
 	flag.Parse()
 
 	var (
-		mu     sync.Mutex
-		tl     = newTally()
+		mutex  sync.Mutex
+		seen   = newTally()
 		events = make(chan midi.Event, 1024)
 		start  = time.Now()
 	)
 	match := func(name string) bool {
 		return *only == "" || strings.Contains(strings.ToLower(name), strings.ToLower(*only))
 	}
-	c, err := midi.Open(
-		func(e midi.Event) {
+	client, err := midi.Open(
+		func(event midi.Event) {
 			select {
-			case events <- e:
+			case events <- event:
 			default: // never block CoreMIDI's thread
 			}
 		},
-		func(ss []midi.Source) {
+		func(sources []midi.Source) {
 			fmt.Printf("%s  sources changed:\n", stamp(start))
-			printSources(ss)
+			printSources(sources)
 		})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "midiprobe:", err)
 		os.Exit(1)
 	}
 	fmt.Println("MIDI sources:")
-	printSources(c.Sources())
+	printSources(client.Sources())
 	if *list {
-		c.Close()
+		client.Close()
 		return
 	}
 	fmt.Println("listening; press pads now (Ctrl+C for the summary)")
 
 	go func() {
-		for e := range events {
-			if !match(e.Source.Name) || (!*all && e.Msg.IsRealtime()) {
+		for event := range events {
+			if !match(event.Source.Name) || (!*all && event.Message.IsRealtime()) {
 				continue
 			}
-			mu.Lock()
-			tl.add(e)
-			mu.Unlock()
+			mutex.Lock()
+			seen.add(event)
+			mutex.Unlock()
 			edge := "release"
-			if e.Msg.IsPress() {
+			if event.Message.IsPress() {
 				edge = "PRESS"
 			}
-			if e.Msg.Kind == midi.Other {
+			if event.Message.Kind == midi.Other {
 				edge = ""
 			}
 			fmt.Printf("%s  %-32s %-40s %-7s [% X]\n",
-				stamp(start), e.Source.Name, e.Msg, edge, e.Msg.Raw[:rawLen(e.Msg)])
+				stamp(start), event.Source.Name, event.Message, edge, event.Message.Raw[:rawLength(event.Message)])
 		}
 	}()
 	go func() { // fallback in case a setup-changed notice is missed
 		for range time.Tick(2 * time.Second) {
-			c.Refresh()
+			client.Refresh()
 		}
 	}()
 	go func() {
-		sig := make(chan os.Signal, 1)
-		signal.Notify(sig, os.Interrupt)
-		<-sig
+		signals := make(chan os.Signal, 1)
+		signal.Notify(signals, os.Interrupt)
+		<-signals
 		time.Sleep(50 * time.Millisecond) // let queued events print
-		mu.Lock()
-		fmt.Print("\n" + tl.String())
-		mu.Unlock()
-		c.Close()
+		mutex.Lock()
+		fmt.Print("\n" + seen.String())
+		mutex.Unlock()
+		client.Close()
 		os.Exit(0)
 	}()
 	midi.RunLoop()
 }
 
-func printSources(ss []midi.Source) {
-	if len(ss) == 0 {
+func printSources(sources []midi.Source) {
+	if len(sources) == 0 {
 		fmt.Println("  (none): is the device connected, and is MIDI enabled on it?")
 	}
-	for _, s := range ss {
-		fmt.Printf("  %-40s id %d\n", s.Name, s.ID)
-		if s.Fault != "" {
-			fmt.Printf("    could not connect: %s\n", s.Fault)
+	for _, source := range sources {
+		fmt.Printf("  %-40s id %d\n", source.Name, source.ID)
+		if source.Fault != "" {
+			fmt.Printf("    could not connect: %s\n", source.Fault)
 		}
 	}
 }
@@ -120,11 +120,11 @@ func stamp(start time.Time) string {
 	return fmt.Sprintf("%8.3fs", time.Since(start).Seconds())
 }
 
-func rawLen(m midi.Message) int {
+func rawLength(message midi.Message) int {
 	switch {
-	case m.Kind == midi.ProgramChange || m.Kind == midi.ChannelPressure:
+	case message.Kind == midi.ProgramChange || message.Kind == midi.ChannelPressure:
 		return 2
-	case m.Kind == midi.Other:
+	case message.Kind == midi.Other:
 		return 1
 	}
 	return 3

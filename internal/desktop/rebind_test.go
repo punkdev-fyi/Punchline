@@ -28,23 +28,23 @@ type fakeUI struct {
 	promptErr error
 }
 
-func (u *fakeUI) Prompt(title, text string) error {
-	u.events = append(u.events, uiEvent{kind: "prompt", title: title, text: text})
-	return u.promptErr
+func (prompts *fakeUI) Prompt(title, text string) error {
+	prompts.events = append(prompts.events, uiEvent{kind: "prompt", title: title, text: text})
+	return prompts.promptErr
 }
 
-func (u *fakeUI) Result(title, text string, warn bool) {
-	u.events = append(u.events, uiEvent{kind: "result", title: title, text: text, warn: warn})
+func (prompts *fakeUI) Result(title, text string, warn bool) {
+	prompts.events = append(prompts.events, uiEvent{kind: "result", title: title, text: text, warn: warn})
 }
 
-func (u *fakeUI) After(d time.Duration, f func()) {
-	if d != captureTimeout {
+func (prompts *fakeUI) After(delay time.Duration, action func()) {
+	if delay != captureTimeout {
 		panic("unexpected timer")
 	}
-	u.timers = append(u.timers, f)
+	prompts.timers = append(prompts.timers, action)
 }
 
-func (u *fakeUI) last() uiEvent { return u.events[len(u.events)-1] }
+func (prompts *fakeUI) last() uiEvent { return prompts.events[len(prompts.events)-1] }
 
 // fakeNative records native hot key calls in order.
 type fakeNative struct {
@@ -57,191 +57,196 @@ func newFakeNative() *fakeNative {
 	return &fakeNative{taken: map[hotkey.Key]bool{}, live: map[uint32]hotkey.Key{}}
 }
 
-func (n *fakeNative) register(k hotkey.Key, id uint32) (any, error) {
-	n.calls = append(n.calls, "reg "+string(k))
-	if n.taken[k] {
+func (native *fakeNative) register(key hotkey.Key, id uint32) (any, error) {
+	native.calls = append(native.calls, "reg "+string(key))
+	if native.taken[key] {
 		return nil, hotkey.ErrUnavailable
 	}
-	for _, held := range n.live {
-		if held == k {
+	for _, held := range native.live {
+		if held == key {
 			return nil, hotkey.ErrUnavailable // the OS refuses a second registration
 		}
 	}
-	n.live[id] = k
+	native.live[id] = key
 	return id, nil
 }
 
-func (n *fakeNative) unregister(h any) {
-	id := h.(uint32)
-	n.calls = append(n.calls, "unreg "+string(n.live[id]))
-	delete(n.live, id)
+func (native *fakeNative) unregister(registration any) {
+	id := registration.(uint32)
+	native.calls = append(native.calls, "unreg "+string(native.live[id]))
+	delete(native.live, id)
 }
 
 type storeFunc func(settings.Settings) error
 
-func (f storeFunc) Save(s settings.Settings) error { return f(s) }
+func (save storeFunc) Save(loaded settings.Settings) error { return save(loaded) }
 
 // rig wires a real core, the shared table as its registrar, and the rebinder.
 type shellRig struct {
-	t      *testing.T
-	core   *app.Core
-	cam    *mock.Adapter
-	native *fakeNative
-	table  *hotkeyTable
-	ui     *fakeUI
-	rb     *rebinder
-	saved  []settings.Settings
+	t       *testing.T
+	core    *app.Core
+	camera  *mock.Adapter
+	native  *fakeNative
+	table   *hotkeyTable
+	prompts *fakeUI
+	rebind  *rebinder
+	saved   []settings.Settings
 
 	saveFailure error
 }
 
 func newShellRig(t *testing.T) *shellRig {
-	r := &shellRig{t: t, cam: mock.New("mock"), native: newFakeNative(), ui: &fakeUI{}}
-	r.table = newHotkeyTable(r.native, 1000)
-	r.core = app.New(app.Options{
-		Adapters:  []camera.Adapter{r.cam},
-		Registrar: r.table,
-		Store:     storeFunc(func(s settings.Settings) error { r.saved = append(r.saved, s.Clone()); return r.saveFailure }),
-		Settings:  settings.Defaults(),
+	bench := &shellRig{t: t, camera: mock.New("mock"), native: newFakeNative(), prompts: &fakeUI{}}
+	bench.table = newHotkeyTable(bench.native, 1000)
+	bench.core = app.New(app.Options{
+		Adapters:  []camera.Adapter{bench.camera},
+		Registrar: bench.table,
+		Store: storeFunc(func(loaded settings.Settings) error {
+			bench.saved = append(bench.saved, loaded.Clone())
+			return bench.saveFailure
+		}),
+		Settings: settings.Defaults(),
 	})
-	t.Cleanup(r.core.Shutdown)
-	r.rb = &rebinder{core: r.core, ui: r.ui, log: log.New(io.Discard, "", 0)}
-	if err := r.core.Start(); err != nil {
+	t.Cleanup(bench.core.Shutdown)
+	bench.rebind = &rebinder{core: bench.core, prompts: bench.prompts, log: log.New(io.Discard, "", 0)}
+	if err := bench.core.Start(); err != nil {
 		t.Fatal(err)
 	}
-	return r
+	return bench
 }
 
-func (r *shellRig) binding(a hotkey.Action) hotkey.Key { return r.core.Snapshot().Bindings.Get(a) }
+func (bench *shellRig) binding(action hotkey.Action) hotkey.Key {
+	return bench.core.Snapshot().Bindings.Get(action)
+}
 
 // rebinder
 
 func TestRebindSuccessRegistersThenPersists(t *testing.T) {
-	r := newShellRig(t)
-	r.rb.Start(hotkey.CloseUp)
-	if !r.rb.Active() || !r.core.Snapshot().Rebinding {
+	bench := newShellRig(t)
+	bench.rebind.Start(hotkey.CloseUp)
+	if !bench.rebind.Active() || !bench.core.Snapshot().Rebinding {
 		t.Fatal("not rebinding")
 	}
-	if e := r.ui.last(); e.kind != "prompt" || e.title != "Rebind Close-Up" || !strings.Contains(e.text, "currently F14") {
-		t.Fatalf("%+v", e)
+	if event := bench.prompts.last(); event.kind != "prompt" || event.title != "Rebind Close-Up" || !strings.Contains(event.text, "currently F14") {
+		t.Fatalf("%+v", event)
 	}
-	r.rb.Captured("F18", true, 0)
-	if e := r.ui.last(); e.title != "Rebound" || e.text != "Close-Up is now F18." || e.warn {
-		t.Fatalf("%+v", e)
+	bench.rebind.Captured("F18", true, 0)
+	if event := bench.prompts.last(); event.title != "Rebound" || event.text != "Close-Up is now F18." || event.warn {
+		t.Fatalf("%+v", event)
 	}
-	if r.rb.Active() || r.core.Snapshot().Rebinding || r.binding(hotkey.CloseUp) != "F18" {
+	if bench.rebind.Active() || bench.core.Snapshot().Rebinding || bench.binding(hotkey.CloseUp) != "F18" {
 		t.Fatal("state after success")
 	}
-	if len(r.saved) == 0 || r.saved[len(r.saved)-1].CloseUpKey != "F18" {
+	if len(bench.saved) == 0 || bench.saved[len(bench.saved)-1].CloseUpKey != "F18" {
 		t.Fatal("not persisted")
 	}
 	// The new key was registered before the old one was released.
-	c := strings.Join(r.native.calls, ",")
-	if !strings.HasSuffix(c, "reg F18,unreg F14") {
-		t.Fatalf("calls %s", c)
+	command := strings.Join(bench.native.calls, ",")
+	if !strings.HasSuffix(command, "reg F18,unreg F14") {
+		t.Fatalf("calls %s", command)
 	}
 }
 
 func TestRebindEscapeCancels(t *testing.T) {
-	r := newShellRig(t)
-	r.rb.Start(hotkey.Normal)
-	r.rb.Captured(hotkey.Cancel, true, 0x1B)
-	if e := r.ui.last(); e.title != "Rebind cancelled" || e.text != "Normal Zoom stays on F13." {
-		t.Fatalf("%+v", e)
+	bench := newShellRig(t)
+	bench.rebind.Start(hotkey.Normal)
+	bench.rebind.Captured(hotkey.Cancel, true, 0x1B)
+	if event := bench.prompts.last(); event.title != "Rebind cancelled" || event.text != "Normal Zoom stays on F13." {
+		t.Fatalf("%+v", event)
 	}
-	if r.rb.Active() || r.core.Snapshot().Rebinding || r.binding(hotkey.Normal) != "F13" {
+	if bench.rebind.Active() || bench.core.Snapshot().Rebinding || bench.binding(hotkey.Normal) != "F13" {
 		t.Fatal("state after cancel")
 	}
 }
 
 func TestRebindUnknownKey(t *testing.T) {
-	r := newShellRig(t)
-	r.rb.Start(hotkey.Normal)
-	r.rb.Captured("", false, 0xE8)
-	if e := r.ui.last(); e.title != "Key not supported" || !e.warn || !strings.Contains(e.text, "0xE8") {
-		t.Fatalf("%+v", e)
+	bench := newShellRig(t)
+	bench.rebind.Start(hotkey.Normal)
+	bench.rebind.Captured("", false, 0xE8)
+	if event := bench.prompts.last(); event.title != "Key not supported" || !event.warn || !strings.Contains(event.text, "0xE8") {
+		t.Fatalf("%+v", event)
 	}
-	if r.core.Snapshot().Rebinding || r.binding(hotkey.Normal) != "F13" {
+	if bench.core.Snapshot().Rebinding || bench.binding(hotkey.Normal) != "F13" {
 		t.Fatal("state")
 	}
 }
 
 func TestRebindDuplicateRefused(t *testing.T) {
-	r := newShellRig(t)
-	r.rb.Start(hotkey.Normal)
-	r.rb.Captured("F14", true, 0)
-	e := r.ui.last()
-	if e.title != "Rebind failed" || !e.warn || !strings.Contains(e.text, "Normal Zoom stays on F13") {
-		t.Fatalf("%+v", e)
+	bench := newShellRig(t)
+	bench.rebind.Start(hotkey.Normal)
+	bench.rebind.Captured("F14", true, 0)
+	event := bench.prompts.last()
+	if event.title != "Rebind failed" || !event.warn || !strings.Contains(event.text, "Normal Zoom stays on F13") {
+		t.Fatalf("%+v", event)
 	}
-	if r.binding(hotkey.Normal) != "F13" || r.binding(hotkey.CloseUp) != "F14" {
+	if bench.binding(hotkey.Normal) != "F13" || bench.binding(hotkey.CloseUp) != "F14" {
 		t.Fatal("bindings changed")
 	}
 }
 
 func TestRebindKeyHeldElsewhereKeepsOldBinding(t *testing.T) {
-	r := newShellRig(t)
-	r.native.taken["F19"] = true
-	saves := len(r.saved)
-	r.rb.Start(hotkey.CloseUp)
-	r.rb.Captured("F19", true, 0)
-	if e := r.ui.last(); e.title != "Rebind failed" || !strings.Contains(e.text, "stays on F14") {
-		t.Fatalf("%+v", e)
+	bench := newShellRig(t)
+	bench.native.taken["F19"] = true
+	saves := len(bench.saved)
+	bench.rebind.Start(hotkey.CloseUp)
+	bench.rebind.Captured("F19", true, 0)
+	if event := bench.prompts.last(); event.title != "Rebind failed" || !strings.Contains(event.text, "stays on F14") {
+		t.Fatalf("%+v", event)
 	}
-	if r.binding(hotkey.CloseUp) != "F14" || len(r.saved) != saves {
+	if bench.binding(hotkey.CloseUp) != "F14" || len(bench.saved) != saves {
 		t.Fatal("binding changed or persisted")
 	}
-	if a, k, ok := r.table.lookup(r.table.regs[hotkey.CloseUp].id); !ok || a != hotkey.CloseUp || k != "F14" {
+	if action, key, ok := bench.table.lookup(bench.table.entries[hotkey.CloseUp].id); !ok || action != hotkey.CloseUp || key != "F14" {
 		t.Fatal("old hot key no longer registered")
 	}
 }
 
 func TestRebindTimeoutAndStaleTimer(t *testing.T) {
-	r := newShellRig(t)
-	r.rb.Start(hotkey.Normal)
-	first := r.ui.timers[0]
-	r.rb.Captured("F20", true, 0) // finishes before the timeout
-	r.rb.Start(hotkey.CloseUp)    // a second rebind
-	first()                       // the first rebind's timer fires late: ignored
-	if !r.rb.Active() {
+	bench := newShellRig(t)
+	bench.rebind.Start(hotkey.Normal)
+	first := bench.prompts.timers[0]
+	bench.rebind.Captured("F20", true, 0) // finishes before the timeout
+	bench.rebind.Start(hotkey.CloseUp)    // a second rebind
+	first()                               // the first rebind's timer fires late: ignored
+	if !bench.rebind.Active() {
 		t.Fatal("stale timer cancelled the second rebind")
 	}
-	r.ui.timers[1]()
-	if e := r.ui.last(); e.title != "Rebind cancelled" || !strings.Contains(e.text, "No key was pressed") {
-		t.Fatalf("%+v", e)
+	bench.prompts.timers[1]()
+	if event := bench.prompts.last(); event.title != "Rebind cancelled" || !strings.Contains(event.text, "No key was pressed") {
+		t.Fatalf("%+v", event)
 	}
-	if r.rb.Active() || r.core.Snapshot().Rebinding || r.binding(hotkey.CloseUp) != "F14" {
+	if bench.rebind.Active() || bench.core.Snapshot().Rebinding || bench.binding(hotkey.CloseUp) != "F14" {
 		t.Fatal("state after timeout")
 	}
 }
 
 func TestRebindPromptFailure(t *testing.T) {
-	r := newShellRig(t)
-	r.ui.promptErr = errors.New("hook refused")
-	r.rb.Start(hotkey.Normal)
-	if r.rb.Active() || r.core.Snapshot().Rebinding || len(r.ui.timers) != 0 {
+	bench := newShellRig(t)
+	bench.prompts.promptErr = errors.New("hook refused")
+	bench.rebind.Start(hotkey.Normal)
+	if bench.rebind.Active() || bench.core.Snapshot().Rebinding || len(bench.prompts.timers) != 0 {
 		t.Fatal("rebind started despite prompt failure")
 	}
-	if e := r.ui.last(); e.title != "Rebind failed" || !strings.Contains(e.text, "hook refused") {
-		t.Fatalf("%+v", e)
+	if event := bench.prompts.last(); event.title != "Rebind failed" || !strings.Contains(event.text, "hook refused") {
+		t.Fatalf("%+v", event)
 	}
 }
 
 func TestRebindStartWhileActiveAndAbort(t *testing.T) {
-	r := newShellRig(t)
-	r.rb.Start(hotkey.Normal)
-	r.rb.Start(hotkey.CloseUp) // ignored
-	if r.rb.action != hotkey.Normal || len(r.ui.events) != 1 {
+	bench := newShellRig(t)
+	bench.rebind.Start(hotkey.Normal)
+	bench.rebind.Start(hotkey.CloseUp) // ignored
+	if bench.rebind.action != hotkey.Normal || len(bench.prompts.events) != 1 {
 		t.Fatal("second Start not ignored")
 	}
-	if !r.rb.Abort("panel closed") || r.rb.Active() || r.core.Snapshot().Rebinding {
+	if !bench.rebind.Abort("panel closed") || bench.rebind.Active() || bench.core.Snapshot().Rebinding {
 		t.Fatal("abort")
 	}
-	if r.rb.Abort("again") {
+	if bench.rebind.Abort("again") {
 		t.Fatal("abort reported active twice")
 	}
-	r.rb.Captured("F20", true, 0) // after abort: ignored
-	if r.binding(hotkey.Normal) != "F13" {
+	bench.rebind.Captured("F20", true, 0) // after abort: ignored
+	if bench.binding(hotkey.Normal) != "F13" {
 		t.Fatal("key after abort applied")
 	}
 }
@@ -249,28 +254,31 @@ func TestRebindStartWhileActiveAndAbort(t *testing.T) {
 // dispatch
 
 func TestDispatchPressesOrFeedsTheRebind(t *testing.T) {
-	r := newShellRig(t)
-	r.cam.Add("a", "Cam", 4)
-	r.core.Rescan()
-	id := r.table.regs[hotkey.CloseUp].id
-	dispatchHotkey(r.table, r.rb, r.core, id)
+	bench := newShellRig(t)
+	bench.camera.Add("a", "Cam", 4)
+	bench.core.Rescan()
+	id := bench.table.entries[hotkey.CloseUp].id
+	dispatchHotkey(bench.table, bench.rebind, bench.core, id)
 	// The connect-time reset to 1x may be superseded by the press; either way
 	// the last command is the close-up.
-	waitFor(t, func() bool { c := r.cam.Calls("a"); return len(c) > 0 && c[len(c)-1] == 4 })
-	before := len(r.cam.Calls("a"))
+	waitFor(t, func() bool {
+		commands := bench.camera.Calls("a")
+		return len(commands) > 0 && commands[len(commands)-1] == 4
+	})
+	before := len(bench.camera.Calls("a"))
 
 	// While rebinding Normal, the hot key for F14 arrives first: it counts as
 	// the captured key, so the duplicate is refused rather than zooming.
-	r.rb.Start(hotkey.Normal)
-	dispatchHotkey(r.table, r.rb, r.core, id)
-	if e := r.ui.last(); e.title != "Rebind failed" {
-		t.Fatalf("%+v", e)
+	bench.rebind.Start(hotkey.Normal)
+	dispatchHotkey(bench.table, bench.rebind, bench.core, id)
+	if event := bench.prompts.last(); event.title != "Rebind failed" {
+		t.Fatalf("%+v", event)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if len(r.cam.Calls("a")) != before {
+	if len(bench.camera.Calls("a")) != before {
 		t.Fatal("zoomed during rebind")
 	}
-	dispatchHotkey(r.table, r.rb, r.core, 999) // unknown ID: nothing
+	dispatchHotkey(bench.table, bench.rebind, bench.core, 999) // unknown ID: nothing
 }
 
 func waitFor(t *testing.T, ok func() bool) {
@@ -287,63 +295,63 @@ func waitFor(t *testing.T, ok func() bool) {
 // hotkey table
 
 func TestTableReplacesOnlyAfterSuccess(t *testing.T) {
-	n := newFakeNative()
-	tb := newHotkeyTable(n, 1000)
-	if err := tb.Register(hotkey.Normal, "F13"); err != nil {
+	native := newFakeNative()
+	table := newHotkeyTable(native, 1000)
+	if err := table.Register(hotkey.Normal, "F13"); err != nil {
 		t.Fatal(err)
 	}
-	if err := tb.Register(hotkey.Normal, "F13"); err != nil || len(n.calls) != 1 {
-		t.Fatalf("same key re-registered: %v %v", err, n.calls)
+	if err := table.Register(hotkey.Normal, "F13"); err != nil || len(native.calls) != 1 {
+		t.Fatalf("same key re-registered: %v %v", err, native.calls)
 	}
-	n.taken["F20"] = true
-	if err := tb.Register(hotkey.Normal, "F20"); !errors.Is(err, hotkey.ErrUnavailable) {
+	native.taken["F20"] = true
+	if err := table.Register(hotkey.Normal, "F20"); !errors.Is(err, hotkey.ErrUnavailable) {
 		t.Fatal(err)
 	}
-	if a, k, ok := tb.lookup(tb.regs[hotkey.Normal].id); !ok || a != hotkey.Normal || k != "F13" {
+	if action, key, ok := table.lookup(table.entries[hotkey.Normal].id); !ok || action != hotkey.Normal || key != "F13" {
 		t.Fatal("old registration lost on failure")
 	}
-	old := tb.regs[hotkey.Normal].id
-	if err := tb.Register(hotkey.Normal, "F16"); err != nil {
+	old := table.entries[hotkey.Normal].id
+	if err := table.Register(hotkey.Normal, "F16"); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, ok := tb.lookup(old); ok {
+	if _, _, ok := table.lookup(old); ok {
 		t.Fatal("old ID still resolves")
 	}
 	want := "reg F13,reg F20,reg F16,unreg F13"
-	if got := strings.Join(n.calls, ","); got != want {
+	if got := strings.Join(native.calls, ","); got != want {
 		t.Fatalf("calls %s; want %s", got, want)
 	}
-	tb.Unregister(hotkey.Normal)
-	tb.Unregister(hotkey.Normal) // no-op
-	if len(n.live) != 0 || len(tb.byID) != 0 {
+	table.Unregister(hotkey.Normal)
+	table.Unregister(hotkey.Normal) // no-op
+	if len(native.live) != 0 || len(table.byID) != 0 {
 		t.Fatal("not released")
 	}
 }
 
 func TestTableIDsWrapAndSkipLiveOnes(t *testing.T) {
-	n := newFakeNative()
-	tb := newHotkeyTable(n, 3)
-	tb.Register(hotkey.Normal, "A")  // id 1, stays
-	tb.Register(hotkey.CloseUp, "B") // id 2
-	tb.Register(hotkey.CloseUp, "C") // id 3, releases 2
-	tb.Register(hotkey.CloseUp, "D") // wraps: 1 is live, takes 2
-	if tb.regs[hotkey.Normal].id != 1 || tb.regs[hotkey.CloseUp].id != 2 {
-		t.Fatalf("%+v", tb.regs)
+	native := newFakeNative()
+	table := newHotkeyTable(native, 3)
+	table.Register(hotkey.Normal, "A")  // id 1, stays
+	table.Register(hotkey.CloseUp, "B") // id 2
+	table.Register(hotkey.CloseUp, "C") // id 3, releases 2
+	table.Register(hotkey.CloseUp, "D") // wraps: 1 is live, takes 2
+	if table.entries[hotkey.Normal].id != 1 || table.entries[hotkey.CloseUp].id != 2 {
+		t.Fatalf("%+v", table.entries)
 	}
-	if a, _, _ := tb.lookup(1); a != hotkey.Normal {
+	if action, _, _ := table.lookup(1); action != hotkey.Normal {
 		t.Fatal("live ID reused")
 	}
 }
 
 func TestRebindSaysWhenItCouldNotBeSaved(t *testing.T) {
-	r := newShellRig(t)
-	r.saveFailure = errors.New("disk full")
-	r.rb.Start(hotkey.CloseUp)
-	r.rb.Captured("F18", true, 0)
-	if shown := r.ui.last(); !shown.warn || !strings.Contains(shown.text, "Close-Up is now F18") || !strings.Contains(shown.text, "not saved") {
+	bench := newShellRig(t)
+	bench.saveFailure = errors.New("disk full")
+	bench.rebind.Start(hotkey.CloseUp)
+	bench.rebind.Captured("F18", true, 0)
+	if shown := bench.prompts.last(); !shown.warn || !strings.Contains(shown.text, "Close-Up is now F18") || !strings.Contains(shown.text, "not saved") {
 		t.Errorf("%+v", shown)
 	}
-	menu := BuildMenu(r.core.Snapshot(), StartupState{}, PermissionState{}, MIDIState{})
+	menu := BuildMenu(bench.core.Snapshot(), StartupState{}, PermissionState{}, MIDIState{})
 	found := false
 	for _, entry := range menu {
 		found = found || strings.HasPrefix(entry.Text, "Settings not saved")

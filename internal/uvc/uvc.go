@@ -28,7 +28,7 @@ type Node struct {
 }
 
 // USBID formats the vendor and product IDs as "vvvv:pppp".
-func (n Node) USBID() string { return fmt.Sprintf("%04x:%04x", n.VendorID, n.ProductID) }
+func (node Node) USBID() string { return fmt.Sprintf("%04x:%04x", node.VendorID, node.ProductID) }
 
 // Range is the device's raw absolute zoom range.
 type Range struct {
@@ -39,7 +39,7 @@ type Range struct {
 type Control interface {
 	ZoomRange() (Range, error)
 	Zoom() (int32, error)
-	SetZoom(v int32) error
+	SetZoom(value int32) error
 	Close() error
 }
 
@@ -75,7 +75,7 @@ const (
 // to their values. For diagnostics (uvcprobe -controls).
 type Inspector interface {
 	Controls() (Controls, error)
-	Read(unit, selector uint8, req Request, n int) ([]byte, error)
+	Read(unit, selector uint8, request Request, count int) ([]byte, error)
 }
 
 // ExtensionWriter is implemented by controls that can set a vendor
@@ -83,7 +83,7 @@ type Inspector interface {
 // from the control's GET_LEN, since a wrong-sized write can hang some
 // firmware.
 type ExtensionWriter interface {
-	Write(unit, selector uint8, data []byte) error
+	Write(unit, selector uint8, content []byte) error
 }
 
 var (
@@ -99,30 +99,30 @@ var (
 // shares that USB ID, the port part is dropped. With two identical
 // serial-less cameras the port is kept so they can be told apart.
 func portless(nodes []Node) {
-	key := func(n Node) (string, bool) {
-		head, tail, _ := strings.Cut(n.StableID, "#")
-		if !strings.HasPrefix(head, n.USBID()+"@") {
+	key := func(node Node) (string, bool) {
+		head, tail, _ := strings.Cut(node.StableID, "#")
+		if !strings.HasPrefix(head, node.USBID()+"@") {
 			return "", false
 		}
 		if tail != "" {
 			tail = "#" + tail
 		}
-		return n.USBID() + tail, true
+		return node.USBID() + tail, true
 	}
 	count := map[string]int{}
-	for _, n := range nodes {
-		if k, ok := key(n); ok {
-			count[k]++
+	for _, node := range nodes {
+		if identity, ok := key(node); ok {
+			count[identity]++
 		}
 	}
-	for i, n := range nodes {
-		k, ok := key(n)
+	for i, node := range nodes {
+		identity, ok := key(node)
 		if !ok {
 			continue
 		}
-		nodes[i].PortID = n.StableID
-		if count[k] == 1 {
-			nodes[i].StableID = k
+		nodes[i].PortID = node.StableID
+		if count[identity] == 1 {
+			nodes[i].StableID = identity
 		}
 	}
 }
@@ -133,19 +133,19 @@ func SettleIdentities(nodes []Node) { portless(nodes) }
 
 // parseUSBIDs extracts vid_xxxx and pid_xxxx from a device path or instance
 // ID, case-insensitively.
-func parseUSBIDs(s string) (vid, pid uint16, ok bool) {
-	l := strings.ToLower(s)
-	vi := strings.Index(l, "vid_")
-	pi := strings.Index(l, "pid_")
-	if vi < 0 || pi < 0 || len(l) < vi+8 || len(l) < pi+8 {
+func parseUSBIDs(identity string) (vendor, product uint16, ok bool) {
+	lower := strings.ToLower(identity)
+	vendorStart := strings.Index(lower, "vid_")
+	productStart := strings.Index(lower, "pid_")
+	if vendorStart < 0 || productStart < 0 || len(lower) < vendorStart+8 || len(lower) < productStart+8 {
 		return 0, 0, false
 	}
-	var v, p uint16
-	if _, err := fmt.Sscanf(l[vi+4:vi+8], "%04x", &v); err != nil {
+	var vendorNumber, productNumber uint16
+	if _, err := fmt.Sscanf(lower[vendorStart+4:vendorStart+8], "%04x", &vendorNumber); err != nil {
 		return 0, 0, false
 	}
-	if _, err := fmt.Sscanf(l[pi+4:pi+8], "%04x", &p); err != nil {
+	if _, err := fmt.Sscanf(lower[productStart+4:productStart+8], "%04x", &productNumber); err != nil {
 		return 0, 0, false
 	}
-	return v, p, true
+	return vendorNumber, productNumber, true
 }

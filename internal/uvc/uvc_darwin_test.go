@@ -9,12 +9,12 @@ import (
 )
 
 func TestParsePath(t *testing.T) {
-	e, i, err := parsePath("iokit:100006a05:0")
-	if err != nil || e != 0x100006a05 || i != 0 {
-		t.Fatal(e, i, err)
+	entryID, start, err := parsePath("iokit:100006a05:0")
+	if err != nil || entryID != 0x100006a05 || start != 0 {
+		t.Fatal(entryID, start, err)
 	}
-	if _, i, err := parsePath("iokit:1f:-"); err != nil || i != -1 {
-		t.Fatal(i, err)
+	if _, start, err := parsePath("iokit:1f:-"); err != nil || start != -1 {
+		t.Fatal(start, err)
 	}
 	for _, bad := range []string{"", "iokit:zz:0", "iokit:1:x", "dshow:1:0", "iokit:1"} {
 		if _, _, err := parsePath(bad); !errors.Is(err, ErrNotFound) {
@@ -24,13 +24,13 @@ func TestParsePath(t *testing.T) {
 }
 
 func TestIOReturnErrorText(t *testing.T) {
-	if s := (&IOReturnError{Op: "SET_CUR zoom", Code: 0xe00002c0}).Error(); !strings.Contains(s, "kIOReturnNoDevice") {
-		t.Error(s)
+	if text := (&IOReturnError{Operation: "SET_CUR zoom", Code: 0xe00002c0}).Error(); !strings.Contains(text, "kIOReturnNoDevice") {
+		t.Error(text)
 	}
-	if s := (&IOReturnError{Op: "x", Code: 0xe0001234}).Error(); !strings.Contains(s, "0xe0001234") {
-		t.Error(s)
+	if text := (&IOReturnError{Operation: "x", Code: 0xe0001234}).Error(); !strings.Contains(text, "0xe0001234") {
+		t.Error(text)
 	}
-	if ioErr("x", 0) != nil {
+	if ioError("x", 0) != nil {
 		t.Error("success reported as error")
 	}
 }

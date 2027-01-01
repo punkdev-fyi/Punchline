@@ -18,4 +18,4 @@ var Model = uvcadapter.Model{
 }
 
 // New returns the PowerConf adapter.
-func New(b uvc.Backend) camera.Adapter { return uvcadapter.New("powerconf", b, Model) }
+func New(backend uvc.Backend) camera.Adapter { return uvcadapter.New("powerconf", backend, Model) }

@@ -4,7 +4,7 @@ import "testing"
 
 func TestMenuSaysWhyStartAtLoginIsOff(t *testing.T) {
 	state := StartupState{Available: true, Refused: true, Note: "turned off in System Settings"}
-	entries := find(BuildMenu(base(), state, PermissionState{}, MIDIState{}), CmdToggleStartup)
+	entries := find(BuildMenu(base(), state, PermissionState{}, MIDIState{}), CommandToggleStartup)
 	if len(entries) != 1 {
 		t.Fatalf("%d Start at Login entries", len(entries))
 	}

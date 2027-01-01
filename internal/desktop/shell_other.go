@@ -15,16 +15,18 @@ var ErrUnsupportedPlatform = errors.New("desktop: not yet implemented on this pl
 // Shell is a placeholder until the macOS implementation lands.
 type Shell struct{}
 
-func New(cfg Config) (*Shell, error)                        { return nil, ErrUnsupportedPlatform }
-func (s *Shell) Registrar() app.Registrar                   { return noReg{} }
-func (s *Shell) Changed()                                   {}
-func (s *Shell) Run(core *app.Core, notices []string) error { return ErrUnsupportedPlatform }
-func RequestQuit() bool                                     { return false }
-func ReportStartFailure(failure error)                      {}
+func New(config Config) (*Shell, error)       { return nil, ErrUnsupportedPlatform }
+func (shell *Shell) Registrar() app.Registrar { return noRegistrar{} }
+func (shell *Shell) Changed()                 {}
+func (shell *Shell) RunUntilQuit(core *app.Core, notices []string) error {
+	return ErrUnsupportedPlatform
+}
+func RequestQuit() bool                { return false }
+func ReportStartFailure(failure error) {}
 
 func startupState(executable string) StartupState { return StartupState{} }
 
-type noReg struct{}
+type noRegistrar struct{}
 
-func (noReg) Register(hotkey.Action, hotkey.Key) error { return ErrUnsupportedPlatform }
-func (noReg) Unregister(hotkey.Action)                 {}
+func (noRegistrar) Register(hotkey.Action, hotkey.Key) error { return ErrUnsupportedPlatform }
+func (noRegistrar) Unregister(hotkey.Action)                 {}

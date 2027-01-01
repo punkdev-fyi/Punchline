@@ -49,4 +49,4 @@ var Link2Pro = uvcadapter.Model{
 }
 
 // New returns the Insta360 adapter.
-func New(b uvc.Backend) camera.Adapter { return uvcadapter.New("insta360", b, Link2Pro) }
+func New(backend uvc.Backend) camera.Adapter { return uvcadapter.New("insta360", backend, Link2Pro) }

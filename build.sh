@@ -26,7 +26,7 @@ unformatted=$(gofmt -l .)
 go mod tidy -diff
 
 go vet ./...
-# The import boundary, network and typography checks are among the tests.
+# The import boundary, network, typography and naming checks are among the tests.
 if [ "${1:-}" = race ]; then
     CGO_ENABLED=1 go test -race -count=1 ./...
 else

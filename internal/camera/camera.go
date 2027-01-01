@@ -67,9 +67,9 @@ type ZoomCapability struct {
 type Device interface {
 	Info() DeviceInfo
 	Capability() ZoomCapability
-	// SetMagnification issues an absolute zoom command. mag is clamped to
+	// SetMagnification issues an absolute zoom command. The magnification is clamped to
 	// [1, MaxMagnification].
-	SetMagnification(mag float64) error
+	SetMagnification(magnification float64) error
 	// Magnification reads the current zoom, or ErrUnsupported.
 	Magnification() (float64, error)
 	// Close releases the device. It is safe to call more than once.

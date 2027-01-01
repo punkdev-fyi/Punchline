@@ -4,10 +4,10 @@ import "testing"
 
 func TestDecode(t *testing.T) {
 	cases := []struct {
-		in    [3]byte
+		bytes [3]byte
 		want  Message
 		press bool
-		str   string
+		text  string
 	}{
 		{[3]byte{0xb0, 3, 127}, Message{Kind: ControlChange, Channel: 1, Number: 3, Value: 127}, true, "CC ch 1 #3 value 127"},
 		{[3]byte{0xb0, 3, 0}, Message{Kind: ControlChange, Channel: 1, Number: 3}, false, "CC ch 1 #3 value 0"},
@@ -21,18 +21,18 @@ func TestDecode(t *testing.T) {
 		{[3]byte{0xf8, 0, 0}, Message{}, false, "system F8"},
 		{[3]byte{0x40, 0, 0}, Message{}, false, ""}, // data byte as status: not decoded
 	}
-	for _, c := range cases {
-		got := Decode(c.in[0], c.in[1], c.in[2])
-		want := c.want
-		want.Raw = [3]byte{c.in[0], c.in[1] & 0x7f, c.in[2] & 0x7f}
+	for _, example := range cases {
+		got := Decode(example.bytes[0], example.bytes[1], example.bytes[2])
+		want := example.want
+		want.Raw = [3]byte{example.bytes[0], example.bytes[1] & 0x7f, example.bytes[2] & 0x7f}
 		if got != want {
-			t.Errorf("% X: got %+v want %+v", c.in, got, want)
+			t.Errorf("% X: got %+v want %+v", example.bytes, got, want)
 		}
-		if got.IsPress() != c.press {
-			t.Errorf("% X: IsPress %v", c.in, got.IsPress())
+		if got.IsPress() != example.press {
+			t.Errorf("% X: IsPress %v", example.bytes, got.IsPress())
 		}
-		if c.str != "" && got.String() != c.str {
-			t.Errorf("% X: String %q want %q", c.in, got.String(), c.str)
+		if example.text != "" && got.String() != example.text {
+			t.Errorf("% X: String %q want %q", example.bytes, got.String(), example.text)
 		}
 	}
 	if !Decode(0xfe, 0, 0).IsRealtime() || Decode(0xb0, 1, 1).IsRealtime() {

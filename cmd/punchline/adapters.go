@@ -16,6 +16,6 @@ func unsupportedCameras() []string {
 
 // adapters lists the camera adapters compiled into the app.
 func adapters() []camera.Adapter {
-	b := uvc.System()
-	return []camera.Adapter{powerconf.New(b), streamcam.New(b), insta360.New(b)}
+	backend := uvc.System()
+	return []camera.Adapter{powerconf.New(backend), streamcam.New(backend), insta360.New(backend)}
 }

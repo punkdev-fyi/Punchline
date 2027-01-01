@@ -13,12 +13,12 @@ import (
 
 // midiBinding is the binding a message belongs to: its CC, or its note for
 // Note On and Note Off alike.
-func midiBinding(m midi.Message) (hotkey.Key, bool) {
-	switch m.Kind {
+func midiBinding(message midi.Message) (hotkey.Key, bool) {
+	switch message.Kind {
 	case midi.ControlChange:
-		return hotkey.MIDITrigger{Channel: m.Channel, Number: m.Number}.Key(), true
+		return hotkey.MIDITrigger{Channel: message.Channel, Number: message.Number}.Key(), true
 	case midi.NoteOn, midi.NoteOff:
-		return hotkey.MIDITrigger{Note: true, Channel: m.Channel, Number: m.Number}.Key(), true
+		return hotkey.MIDITrigger{Note: true, Channel: message.Channel, Number: message.Number}.Key(), true
 	}
 	return "", false
 }
@@ -27,12 +27,12 @@ func midiBinding(m midi.Message) (hotkey.Key, bool) {
 // button going fully on (CC value 127, or Note On). Knobs, faders and
 // encoders send in-between CC values and are ignored, so turning one while
 // the rebind prompt is up doesn't bind it.
-func midiCapturable(m midi.Message) bool {
-	switch m.Kind {
+func midiCapturable(message midi.Message) bool {
+	switch message.Kind {
 	case midi.ControlChange:
-		return m.Value == 127
+		return message.Value == 127
 	case midi.NoteOn:
-		return m.Value > 0
+		return message.Value > 0
 	}
 	return false
 }
@@ -51,46 +51,46 @@ type midiRouter struct {
 	rebind func(hotkey.Key) // called on the UI thread
 }
 
-func (r midiRouter) Event(e midi.Event) {
-	if !e.Msg.IsPress() {
+func (router midiRouter) Event(event midi.Event) {
+	if !event.Message.IsPress() {
 		return
 	}
-	k, ok := midiBinding(e.Msg)
+	key, ok := midiBinding(event.Message)
 	if !ok {
 		return
 	}
-	if r.core.Rebinding() {
-		if midiCapturable(e.Msg) {
-			r.onUI(func() { r.rebind(k) })
+	if router.core.Rebinding() {
+		if midiCapturable(event.Message) {
+			router.onUI(func() { router.rebind(key) })
 		}
 		return
 	}
-	r.core.PressBinding(k)
+	router.core.PressBinding(key)
 }
 
 // MIDIState describes MIDI input for the menu.
 type MIDIState struct {
 	Supported bool     // this platform has a MIDI backend
 	Sources   []string // connected input names
-	Err       string   // the backend failed to start
+	Fault     string   // the backend failed to start
 }
 
 // midiLine is the menu's MIDI status line, or "" when there's nothing worth
 // saying (no inputs and nothing bound to MIDI).
-func midiLine(b hotkey.Bindings, m MIDIState) string {
+func midiLine(bindings hotkey.Bindings, midiState MIDIState) string {
 	usesMIDI := false
-	for _, a := range hotkey.Actions {
-		usesMIDI = usesMIDI || b.Get(a).IsMIDI()
+	for _, action := range hotkey.Actions {
+		usesMIDI = usesMIDI || bindings.Get(action).IsMIDI()
 	}
 	switch {
-	case !m.Supported:
+	case !midiState.Supported:
 		if usesMIDI {
 			return "MIDI: not available on this platform yet"
 		}
-	case m.Err != "":
-		return "MIDI error: " + truncate(m.Err, 60)
-	case len(m.Sources) > 0:
-		return "MIDI: " + truncate(strings.Join(m.Sources, ", "), 70)
+	case midiState.Fault != "":
+		return "MIDI error: " + truncate(midiState.Fault, 60)
+	case len(midiState.Sources) > 0:
+		return "MIDI: " + truncate(strings.Join(midiState.Sources, ", "), 70)
 	case usesMIDI:
 		return "MIDI: no input connected"
 	}

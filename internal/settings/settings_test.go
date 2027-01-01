@@ -12,34 +12,34 @@ import (
 )
 
 func TestMissingFileGivesDefaults(t *testing.T) {
-	s, p, err := Load(filepath.Join(t.TempDir(), FileName))
-	if err != nil || len(p) != 0 {
-		t.Fatal(err, p)
+	loaded, problems, err := Load(filepath.Join(t.TempDir(), FileName))
+	if err != nil || len(problems) != 0 {
+		t.Fatal(err, problems)
 	}
-	if s.NormalKey != "F13" || s.HalfwayKey != "F15" || s.CloseUpKey != "F14" || s.TrackingKey != "F16" || s.GesturesKey != "F17" || !s.HotkeysEnabled || s.NormalZoom != 1 || s.HalfwayZoom != 0 || s.CloseUpZoom != 0 {
-		t.Fatalf("%+v", s)
+	if loaded.NormalKey != "F13" || loaded.HalfwayKey != "F15" || loaded.CloseUpKey != "F14" || loaded.TrackingKey != "F16" || loaded.GesturesKey != "F17" || !loaded.HotkeysEnabled || loaded.NormalZoom != 1 || loaded.HalfwayZoom != 0 || loaded.CloseUpZoom != 0 {
+		t.Fatalf("%+v", loaded)
 	}
 }
 
 func TestRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sub", FileName)
-	in := Defaults()
-	in.NormalKey, in.HalfwayKey, in.CloseUpKey = "F20", "W", "Q"
-	in.HotkeysEnabled = false
-	in.PreferredCamera = "streamcam:046d:0893:X"
-	in.CloseUpZoom = 1.5
-	in.HalfwayZoom = 1.25
-	in.CameraZoom["streamcam:046d:0893:X"] = ZoomOverride{CloseUp: 2, Halfway: 1.5}
-	if err := Save(path, in); err != nil {
+	saved := Defaults()
+	saved.NormalKey, saved.HalfwayKey, saved.CloseUpKey = "F20", "W", "Q"
+	saved.HotkeysEnabled = false
+	saved.PreferredCamera = "streamcam:046d:0893:X"
+	saved.CloseUpZoom = 1.5
+	saved.HalfwayZoom = 1.25
+	saved.CameraZoom["streamcam:046d:0893:X"] = ZoomOverride{CloseUp: 2, Halfway: 1.5}
+	if err := Save(path, saved); err != nil {
 		t.Fatal(err)
 	}
-	out, p, err := Load(path)
-	if err != nil || len(p) != 0 {
-		t.Fatal(err, p)
+	loaded, problems, err := Load(path)
+	if err != nil || len(problems) != 0 {
+		t.Fatal(err, problems)
 	}
-	if out.NormalKey != "F20" || out.HalfwayKey != "W" || out.CloseUpKey != "Q" || out.HotkeysEnabled || out.PreferredCamera != in.PreferredCamera ||
-		out.CloseUpZoom != 1.5 || out.HalfwayZoom != 1.25 || out.CameraZoom["streamcam:046d:0893:X"] != (ZoomOverride{CloseUp: 2, Halfway: 1.5}) {
-		t.Fatalf("%+v", out)
+	if loaded.NormalKey != "F20" || loaded.HalfwayKey != "W" || loaded.CloseUpKey != "Q" || loaded.HotkeysEnabled || loaded.PreferredCamera != saved.PreferredCamera ||
+		loaded.CloseUpZoom != 1.5 || loaded.HalfwayZoom != 1.25 || loaded.CameraZoom["streamcam:046d:0893:X"] != (ZoomOverride{CloseUp: 2, Halfway: 1.5}) {
+		t.Fatalf("%+v", loaded)
 	}
 }
 
@@ -54,64 +54,64 @@ func write(t *testing.T, body string) string {
 
 func TestInvalidFieldsFallBack(t *testing.T) {
 	path := write(t, `{"version":1,"normalKey":"Shift","halfwayKey":"F18","closeUpKey":"f15","normalZoom":99,"closeUpZoom":"x","bogus":1,"hotkeysEnabled":false}`)
-	s, p, err := Load(path)
+	loaded, problems, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if s.NormalKey != "F13" || s.CloseUpKey != "F15" || s.NormalZoom != 1 || s.CloseUpZoom != 0 || s.HotkeysEnabled {
-		t.Fatalf("%+v", s)
+	if loaded.NormalKey != "F13" || loaded.CloseUpKey != "F15" || loaded.NormalZoom != 1 || loaded.CloseUpZoom != 0 || loaded.HotkeysEnabled {
+		t.Fatalf("%+v", loaded)
 	}
-	if len(p) != 4 {
-		t.Fatalf("problems %q", p)
+	if len(problems) != 4 {
+		t.Fatalf("problems %q", problems)
 	}
-	for _, x := range p {
-		if strings.Contains(x, "Shift") {
+	for _, expected := range problems {
+		if strings.Contains(expected, "Shift") {
 			t.Fatal("problem leaks file content")
 		}
 	}
 }
 
 func TestDuplicateKeysReset(t *testing.T) {
-	s, p, _ := Load(write(t, `{"version":1,"normalKey":"F14","closeUpKey":"F14"}`))
-	if s.NormalKey != "F13" || s.CloseUpKey != "F14" || len(p) != 1 {
-		t.Fatalf("%+v %q", s, p)
+	loaded, problems, _ := Load(write(t, `{"version":1,"normalKey":"F14","closeUpKey":"F14"}`))
+	if loaded.NormalKey != "F13" || loaded.CloseUpKey != "F14" || len(problems) != 1 {
+		t.Fatalf("%+v %q", loaded, problems)
 	}
 }
 
 // A settings file from before the halfway level, whose close-up key is F15,
 // keeps its bindings; halfway moves to the next free F-key.
 func TestHalfwayKeyMovedOffClash(t *testing.T) {
-	s, p, _ := Load(write(t, `{"version":1,"normalKey":"F13","closeUpKey":"F15"}`))
+	loaded, problems, _ := Load(write(t, `{"version":1,"normalKey":"F13","closeUpKey":"F15"}`))
 	// Halfway moves to F16, pushing tracking (default F16) to F17, which
 	// pushes gestures (default F17) to F18.
-	if s.NormalKey != "F13" || s.CloseUpKey != "F15" || s.HalfwayKey != "F16" || s.TrackingKey != "F17" || s.GesturesKey != "F18" || len(p) != 3 {
-		t.Fatalf("%+v %q", s, p)
+	if loaded.NormalKey != "F13" || loaded.CloseUpKey != "F15" || loaded.HalfwayKey != "F16" || loaded.TrackingKey != "F17" || loaded.GesturesKey != "F18" || len(problems) != 3 {
+		t.Fatalf("%+v %q", loaded, problems)
 	}
-	if err := s.Bindings().Validate(); err != nil {
+	if err := loaded.Bindings().Validate(); err != nil {
 		t.Fatal(err)
 	}
 }
 
 // An older file whose halfway key is F16 keeps it; tracking moves along.
 func TestTrackingKeyMovedOffClash(t *testing.T) {
-	s, p, _ := Load(write(t, `{"version":1,"normalKey":"F13","closeUpKey":"F14","halfwayKey":"F16"}`))
-	if s.HalfwayKey != "F16" || s.TrackingKey != "F15" || len(p) != 1 {
-		t.Fatalf("%+v %q", s, p)
+	loaded, problems, _ := Load(write(t, `{"version":1,"normalKey":"F13","closeUpKey":"F14","halfwayKey":"F16"}`))
+	if loaded.HalfwayKey != "F16" || loaded.TrackingKey != "F15" || len(problems) != 1 {
+		t.Fatalf("%+v %q", loaded, problems)
 	}
-	if err := s.Bindings().Validate(); err != nil {
+	if err := loaded.Bindings().Validate(); err != nil {
 		t.Fatal(err)
 	}
-	s, p, _ = Load(write(t, `{"version":1,"trackingKey":"midi cc 1/40"}`))
-	if s.TrackingKey != "MIDI CC 1/40" || len(p) != 0 {
-		t.Fatalf("%+v %q", s, p)
+	loaded, problems, _ = Load(write(t, `{"version":1,"trackingKey":"midi cc 1/40"}`))
+	if loaded.TrackingKey != "MIDI CC 1/40" || len(problems) != 0 {
+		t.Fatalf("%+v %q", loaded, problems)
 	}
 }
 
 func TestUnreadableFileSetAside(t *testing.T) {
 	path := write(t, `not json`)
-	s, p, err := Load(path)
-	if err != nil || s.NormalKey != "F13" || len(p) == 0 {
-		t.Fatal(err, s, p)
+	loaded, problems, err := Load(path)
+	if err != nil || loaded.NormalKey != "F13" || len(problems) == 0 {
+		t.Fatal(err, loaded, problems)
 	}
 	if _, err := os.Stat(path + ".invalid"); err != nil {
 		t.Fatal("not set aside")
@@ -123,30 +123,30 @@ func TestUnreadableFileSetAside(t *testing.T) {
 
 func TestWrongVersionSetAside(t *testing.T) {
 	path := write(t, `{"version":2}`)
-	if _, p, _ := Load(path); len(p) == 0 {
+	if _, problems, _ := Load(path); len(problems) == 0 {
 		t.Fatal("no problem reported")
 	}
 }
 
 func TestHalfwayZoomValidation(t *testing.T) {
-	s, p, _ := Load(write(t, `{"version":1,"halfwayZoom":99}`))
-	if s.HalfwayZoom != 0 || len(p) != 1 || !strings.Contains(p[0], "halfwayZoom") {
-		t.Fatalf("%v %q", s.HalfwayZoom, p)
+	loaded, problems, _ := Load(write(t, `{"version":1,"halfwayZoom":99}`))
+	if loaded.HalfwayZoom != 0 || len(problems) != 1 || !strings.Contains(problems[0], "halfwayZoom") {
+		t.Fatalf("%v %q", loaded.HalfwayZoom, problems)
 	}
-	s, p, _ = Load(write(t, `{"version":1,"halfwayZoom":2.5}`))
-	if s.HalfwayZoom != 2.5 || len(p) != 0 {
-		t.Fatalf("%v %q", s.HalfwayZoom, p)
+	loaded, problems, _ = Load(write(t, `{"version":1,"halfwayZoom":2.5}`))
+	if loaded.HalfwayZoom != 2.5 || len(problems) != 0 {
+		t.Fatalf("%v %q", loaded.HalfwayZoom, problems)
 	}
 }
 
 func TestCameraZoomBadEntryDropped(t *testing.T) {
-	s, p, _ := Load(write(t, `{"version":1,"cameraZoom":{"good":{"halfway":2},"bad":{"halfway":0.5},"worse":{"closeUp":40}}}`))
-	if _, ok := s.CameraZoom["good"]; !ok || len(s.CameraZoom) != 1 || len(p) != 2 {
-		t.Fatalf("%+v %q", s.CameraZoom, p)
+	loaded, problems, _ := Load(write(t, `{"version":1,"cameraZoom":{"good":{"halfway":2},"bad":{"halfway":0.5},"worse":{"closeUp":40}}}`))
+	if _, ok := loaded.CameraZoom["good"]; !ok || len(loaded.CameraZoom) != 1 || len(problems) != 2 {
+		t.Fatalf("%+v %q", loaded.CameraZoom, problems)
 	}
-	s, p, _ = Load(write(t, `{"version":1,"cameraZoom":[1,2]}`))
-	if len(s.CameraZoom) != 0 || len(p) != 1 {
-		t.Fatalf("%+v %q", s.CameraZoom, p)
+	loaded, problems, _ = Load(write(t, `{"version":1,"cameraZoom":[1,2]}`))
+	if len(loaded.CameraZoom) != 0 || len(problems) != 1 {
+		t.Fatalf("%+v %q", loaded.CameraZoom, problems)
 	}
 }
 
@@ -164,20 +164,20 @@ func TestFreeKeyFallsBackWhenEverythingIsTaken(t *testing.T) {
 }
 
 func TestCloneIsIndependent(t *testing.T) {
-	a := Defaults()
-	a.CameraZoom["x"] = ZoomOverride{CloseUp: 2}
-	b := a.Clone()
-	b.CameraZoom["x"] = ZoomOverride{CloseUp: 3}
-	b.CameraZoom["y"] = ZoomOverride{}
-	if a.CameraZoom["x"].CloseUp != 2 || len(a.CameraZoom) != 1 {
+	original := Defaults()
+	original.CameraZoom["x"] = ZoomOverride{CloseUp: 2}
+	clone := original.Clone()
+	clone.CameraZoom["x"] = ZoomOverride{CloseUp: 3}
+	clone.CameraZoom["y"] = ZoomOverride{}
+	if original.CameraZoom["x"].CloseUp != 2 || len(original.CameraZoom) != 1 {
 		t.Fatal("clone shares the override map")
 	}
 }
 
 func TestBindingsRoundTrip(t *testing.T) {
-	s := Defaults().WithBindings(hotkey.Bindings{Normal: "A", Halfway: "B", CloseUp: "C"})
-	if b := s.Bindings(); b.Normal != "A" || b.Halfway != "B" || b.CloseUp != "C" {
-		t.Fatalf("%+v", b)
+	loaded := Defaults().WithBindings(hotkey.Bindings{Normal: "A", Halfway: "B", CloseUp: "C"})
+	if bindings := loaded.Bindings(); bindings.Normal != "A" || bindings.Halfway != "B" || bindings.CloseUp != "C" {
+		t.Fatalf("%+v", bindings)
 	}
 }
 
@@ -201,34 +201,34 @@ func TestFileStoreAndDir(t *testing.T) {
 	if err := FileStore(path).Save(Defaults()); err != nil {
 		t.Fatal(err)
 	}
-	if _, p, err := Load(path); err != nil || len(p) != 0 {
-		t.Fatal(err, p)
+	if _, problems, err := Load(path); err != nil || len(problems) != 0 {
+		t.Fatal(err, problems)
 	}
-	d, err := Dir()
-	if err != nil || filepath.Base(d) != "Punchline" {
-		t.Fatalf("%q %v", d, err)
+	folder, err := Dir()
+	if err != nil || filepath.Base(folder) != "Punchline" {
+		t.Fatalf("%q %v", folder, err)
 	}
 }
 
 func TestMIDIBindingsRoundTrip(t *testing.T) {
-	s, p, _ := Load(write(t, `{"version":1,"closeUpKey":"midi cc 1/32","halfwayKey":"MIDI Note 10/36"}`))
-	if s.CloseUpKey != "MIDI CC 1/32" || s.HalfwayKey != "MIDI Note 10/36" || s.NormalKey != "F13" || len(p) != 0 {
-		t.Fatalf("%+v %q", s, p)
+	loaded, problems, _ := Load(write(t, `{"version":1,"closeUpKey":"midi cc 1/32","halfwayKey":"MIDI Note 10/36"}`))
+	if loaded.CloseUpKey != "MIDI CC 1/32" || loaded.HalfwayKey != "MIDI Note 10/36" || loaded.NormalKey != "F13" || len(problems) != 0 {
+		t.Fatalf("%+v %q", loaded, problems)
 	}
-	_, p, _ = Load(write(t, `{"version":1,"closeUpKey":"midi cc 99/1"}`))
-	if len(p) != 1 {
-		t.Fatalf("bad MIDI accepted: %q", p)
+	_, problems, _ = Load(write(t, `{"version":1,"closeUpKey":"midi cc 99/1"}`))
+	if len(problems) != 1 {
+		t.Fatalf("bad MIDI accepted: %q", problems)
 	}
 }
 
 // The newest binding gives way: an older file using F17 for tracking keeps
 // it, and gestures moves to the next free F-key.
 func TestGesturesKeyMovedOffClash(t *testing.T) {
-	s, p, _ := Load(write(t, `{"version":1,"trackingKey":"F17"}`))
-	if s.TrackingKey != "F17" || s.GesturesKey != "F16" || len(p) != 1 {
-		t.Fatalf("%+v %q", s, p)
+	loaded, problems, _ := Load(write(t, `{"version":1,"trackingKey":"F17"}`))
+	if loaded.TrackingKey != "F17" || loaded.GesturesKey != "F16" || len(problems) != 1 {
+		t.Fatalf("%+v %q", loaded, problems)
 	}
-	if err := s.Bindings().Validate(); err != nil {
+	if err := loaded.Bindings().Validate(); err != nil {
 		t.Fatal(err)
 	}
 }

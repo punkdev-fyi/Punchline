@@ -10,20 +10,20 @@ type notice struct {
 // login the taskbar can be later than the application.
 type noticeHolder struct{ waiting *notice }
 
-// showNow reports whether n can be shown, and keeps it when it cannot.
-func (h *noticeHolder) showNow(n notice, trayReady bool) bool {
+// showNow reports whether pending can be shown, and keeps it when it cannot.
+func (holder *noticeHolder) showNow(pending notice, trayReady bool) bool {
 	if !trayReady {
-		h.waiting = &n
+		holder.waiting = &pending
 	}
 	return trayReady
 }
 
 // release hands over the notice that was waiting, once.
-func (h *noticeHolder) release() (notice, bool) {
-	if h.waiting == nil {
+func (holder *noticeHolder) release() (notice, bool) {
+	if holder.waiting == nil {
 		return notice{}, false
 	}
-	n := *h.waiting
-	h.waiting = nil
-	return n, true
+	pending := *holder.waiting
+	holder.waiting = nil
+	return pending, true
 }

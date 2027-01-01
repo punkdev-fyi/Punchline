@@ -6,75 +6,75 @@ import (
 	"testing"
 )
 
-func transparent(c color.NRGBA) bool { return c.A == 0 }
+func transparent(pixel color.NRGBA) bool { return pixel.A == 0 }
 
-func px(b []byte, size, x, y int) (bl, g, r, a byte) {
-	i := (y*size + x) * 4
-	return b[i], b[i+1], b[i+2], b[i+3]
+func pixels(content []byte, size, column, row int) (blue, green, red, alpha byte) {
+	offset := (row*size + column) * 4
+	return content[offset], content[offset+1], content[offset+2], content[offset+3]
 }
 
 func TestRender(t *testing.T) {
 	for _, size := range []int{16, 20, 24, 32, 64} {
-		b := Render(size, Active)
-		if len(b) != size*size*4 {
-			t.Fatalf("len %d", len(b))
+		content := Render(size, Active)
+		if len(content) != size*size*4 {
+			t.Fatalf("len %d", len(content))
 		}
-		if _, _, _, a := px(b, size, 0, 0); a != 0 {
+		if _, _, _, alpha := pixels(content, size, 0, 0); alpha != 0 {
 			t.Errorf("%d: rounded corner not transparent", size)
 		}
 		// Inside the lens: the dark panel shows through, fully opaque.
-		if bl, g, r, a := px(b, size, size*44/100, size*44/100); a != 255 || r > 0x30 || g > 0x30 || bl > 0x40 {
-			t.Errorf("%d: lens centre not dark panel: %d %d %d %d", size, r, g, bl, a)
+		if blue, green, red, alpha := pixels(content, size, size*44/100, size*44/100); alpha != 255 || red > 0x30 || green > 0x30 || blue > 0x40 {
+			t.Errorf("%d: lens centre not dark panel: %d %d %d %d", size, red, green, blue, alpha)
 		}
 		// Edge midpoint: the pink outline.
-		if _, g, r, a := px(b, size, size/2, 0); a == 0 || r < 0x80 || g > r {
+		if _, green, red, alpha := pixels(content, size, size/2, 0); alpha == 0 || red < 0x80 || green > red {
 			t.Errorf("%d: outline missing at top edge", size)
 		}
 	}
 }
 
 func TestStylesDistinct(t *testing.T) {
-	const s = 32
+	const size = 32
 	// A pixel on the handle.
-	_, ga, ra, _ := px(Render(s, Active), s, 21, 21)
-	_, _, ri, _ := px(Render(s, Inactive), s, 21, 21)
-	if ra < 0xe0 || ga > 0xa0 {
-		t.Errorf("active glyph not pink: r %x g %x", ra, ga)
+	_, greenArmed, redArmed, _ := pixels(Render(size, Active), size, 21, 21)
+	_, _, redIdle, _ := pixels(Render(size, Inactive), size, 21, 21)
+	if redArmed < 0xe0 || greenArmed > 0xa0 {
+		t.Errorf("active glyph not pink: r %x g %x", redArmed, greenArmed)
 	}
-	if ri > 0x90 {
-		t.Errorf("inactive glyph not muted: r %x", ri)
+	if redIdle > 0x90 {
+		t.Errorf("inactive glyph not muted: r %x", redIdle)
 	}
 }
 
 func TestImageMatchesRender(t *testing.T) {
-	const s = 32
-	img, b := Image(s, Active), Render(s, Active)
-	for _, p := range [][2]int{{0, 0}, {16, 0}, {14, 14}, {21, 21}} {
-		bl, g, r, a := px(b, s, p[0], p[1])
-		c := img.NRGBAAt(p[0], p[1])
-		if c.R != r || c.G != g || c.B != bl || c.A != a {
-			t.Errorf("%v: image %v, render %d %d %d %d", p, c, r, g, bl, a)
+	const size = 32
+	picture, content := Image(size, Active), Render(size, Active)
+	for _, point := range [][2]int{{0, 0}, {16, 0}, {14, 14}, {21, 21}} {
+		blue, green, red, alpha := pixels(content, size, point[0], point[1])
+		pixel := picture.NRGBAAt(point[0], point[1])
+		if pixel.R != red || pixel.G != green || pixel.B != blue || pixel.A != alpha {
+			t.Errorf("%v: image %v, render %d %d %d %d", point, pixel, red, green, blue, alpha)
 		}
 	}
 }
 
 func TestAppIconInsetInMargin(t *testing.T) {
 	for _, size := range []int{16, 32, 128, 512, 1024} {
-		img := AppIcon(size)
-		if img.Bounds().Dx() != size || img.Bounds().Dy() != size {
-			t.Fatalf("%d: bounds %v", size, img.Bounds())
+		picture := AppIcon(size)
+		if picture.Bounds().Dx() != size || picture.Bounds().Dy() != size {
+			t.Fatalf("%d: bounds %v", size, picture.Bounds())
 		}
 		margin := size * (appCanvas - appTile) / 2 / appCanvas
-		if margin > 0 && !transparent(img.NRGBAAt(margin-1, size/2)) {
+		if margin > 0 && !transparent(picture.NRGBAAt(margin-1, size/2)) {
 			t.Errorf("%d: margin not transparent", size)
 		}
 		// The tile's top edge midpoint carries the pink outline.
-		if c := img.NRGBAAt(size/2, margin+1); c.A == 0 || c.R < 0x80 {
-			t.Errorf("%d: outline missing at tile top: %v", size, c)
+		if pixel := picture.NRGBAAt(size/2, margin+1); pixel.A == 0 || pixel.R < 0x80 {
+			t.Errorf("%d: outline missing at tile top: %v", size, pixel)
 		}
 		// The lens centre is the opaque dark panel.
-		if c := img.NRGBAAt(margin+(size-2*margin)*44/100, margin+(size-2*margin)*44/100); c.A != 255 || c.R > 0x30 {
-			t.Errorf("%d: lens centre %v", size, c)
+		if pixel := picture.NRGBAAt(margin+(size-2*margin)*44/100, margin+(size-2*margin)*44/100); pixel.A != 255 || pixel.R > 0x30 {
+			t.Errorf("%d: lens centre %v", size, pixel)
 		}
 	}
 	if AppIcon(1).Bounds().Dx() != 1 {
@@ -86,21 +86,21 @@ func TestAppIconInsetInMargin(t *testing.T) {
 // lies wholly within the ring's inner edge must be the plain dark panel.
 func TestLensInteriorClear(t *testing.T) {
 	for _, size := range []int{16, 18, 32, 36, 64, 256, 1024} {
-		s := float64(size)
-		cx, cy := 0.44*s, 0.44*s
-		ring := math.Max(1.3, 0.08*s)
-		inner := 0.19*s - ring/2
-		b := Render(size, Active)
+		side := float64(size)
+		centreX, centreY := 0.44*side, 0.44*side
+		ring := math.Max(1.3, 0.08*side)
+		inner := 0.19*side - ring/2
+		content := Render(size, Active)
 		for y := 0; y < size; y++ {
 			for x := 0; x < size; x++ {
 				// Farthest corner of the pixel from the lens centre.
-				dx := math.Max(math.Abs(float64(x)-cx), math.Abs(float64(x+1)-cx))
-				dy := math.Max(math.Abs(float64(y)-cy), math.Abs(float64(y+1)-cy))
-				if math.Hypot(dx, dy) >= inner {
+				deltaX := math.Max(math.Abs(float64(x)-centreX), math.Abs(float64(x+1)-centreX))
+				deltaY := math.Max(math.Abs(float64(y)-centreY), math.Abs(float64(y+1)-centreY))
+				if math.Hypot(deltaX, deltaY) >= inner {
 					continue
 				}
-				if bl, g, r, a := px(b, size, x, y); a != 255 || r != 0x12 || g != 0x13 || bl != 0x1c {
-					t.Fatalf("%d: glyph inside the lens at (%d,%d): %02x%02x%02x a%d", size, x, y, r, g, bl, a)
+				if blue, green, red, alpha := pixels(content, size, x, y); alpha != 255 || red != 0x12 || green != 0x13 || blue != 0x1c {
+					t.Fatalf("%d: glyph inside the lens at (%d,%d): %02x%02x%02x a%d", size, x, y, red, green, blue, alpha)
 				}
 			}
 		}

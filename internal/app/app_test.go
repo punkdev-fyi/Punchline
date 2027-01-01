@@ -15,640 +15,640 @@ import (
 )
 
 type fakeReg struct {
-	mu    sync.Mutex
+	mutex sync.Mutex
 	keys  map[hotkey.Action]hotkey.Key
 	taken map[hotkey.Key]bool
 	calls int
 }
 
-func newReg() *fakeReg {
+func newRegistrar() *fakeReg {
 	return &fakeReg{keys: map[hotkey.Action]hotkey.Key{}, taken: map[hotkey.Key]bool{}}
 }
 
-func (r *fakeReg) Register(a hotkey.Action, k hotkey.Key) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.calls++
-	if r.taken[k] {
+func (registrar *fakeReg) Register(action hotkey.Action, key hotkey.Key) error {
+	registrar.mutex.Lock()
+	defer registrar.mutex.Unlock()
+	registrar.calls++
+	if registrar.taken[key] {
 		return hotkey.ErrUnavailable
 	}
-	r.keys[a] = k
+	registrar.keys[action] = key
 	return nil
 }
 
-func (r *fakeReg) Unregister(a hotkey.Action) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	delete(r.keys, a)
+func (registrar *fakeReg) Unregister(action hotkey.Action) {
+	registrar.mutex.Lock()
+	defer registrar.mutex.Unlock()
+	delete(registrar.keys, action)
 }
 
-func (r *fakeReg) get(a hotkey.Action) (hotkey.Key, bool) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	k, ok := r.keys[a]
-	return k, ok
+func (registrar *fakeReg) registered(action hotkey.Action) (hotkey.Key, bool) {
+	registrar.mutex.Lock()
+	defer registrar.mutex.Unlock()
+	key, ok := registrar.keys[action]
+	return key, ok
 }
 
 type fakeStore struct {
-	mu    sync.Mutex
+	mutex sync.Mutex
 	saved []settings.Settings
 }
 
-func (s *fakeStore) Save(v settings.Settings) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.saved = append(s.saved, v.Clone())
+func (store *fakeStore) Save(saved settings.Settings) error {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	store.saved = append(store.saved, saved.Clone())
 	return nil
 }
 
-func (s *fakeStore) last() (settings.Settings, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if len(s.saved) == 0 {
+func (store *fakeStore) last() (settings.Settings, bool) {
+	store.mutex.Lock()
+	defer store.mutex.Unlock()
+	if len(store.saved) == 0 {
 		return settings.Settings{}, false
 	}
-	return s.saved[len(s.saved)-1], true
+	return store.saved[len(store.saved)-1], true
 }
 
 type rig struct {
-	t     *testing.T
-	cam   *mock.Adapter
-	reg   *fakeReg
-	store *fakeStore
-	core  *Core
+	t         *testing.T
+	camera    *mock.Adapter
+	registrar *fakeReg
+	store     *fakeStore
+	core      *Core
 }
 
-func newRig(t *testing.T, s settings.Settings) *rig {
-	r := &rig{t: t, cam: mock.New("mock"), reg: newReg(), store: &fakeStore{}}
-	r.core = New(Options{Adapters: []camera.Adapter{r.cam}, Registrar: r.reg, Store: r.store, Settings: s})
-	t.Cleanup(r.core.Shutdown)
-	return r
+func newRig(t *testing.T, loaded settings.Settings) *rig {
+	bench := &rig{t: t, camera: mock.New("mock"), registrar: newRegistrar(), store: &fakeStore{}}
+	bench.core = New(Options{Adapters: []camera.Adapter{bench.camera}, Registrar: bench.registrar, Store: bench.store, Settings: loaded})
+	t.Cleanup(bench.core.Shutdown)
+	return bench
 }
 
 // waitCalls waits until the camera has received want commands.
-func (r *rig) waitCalls(id string, want []float64) {
-	r.t.Helper()
+func (bench *rig) waitCalls(id string, want []float64) {
+	bench.t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		got := r.cam.Calls(id)
+		got := bench.camera.Calls(id)
 		if len(got) == len(want) {
 			for i := range got {
 				if got[i] != want[i] {
-					r.t.Fatalf("calls %v; want %v", got, want)
+					bench.t.Fatalf("calls %v; want %v", got, want)
 				}
 			}
 			return
 		}
 		if len(got) > len(want) || time.Now().After(deadline) {
-			r.t.Fatalf("calls %v; want %v", got, want)
+			bench.t.Fatalf("calls %v; want %v", got, want)
 		}
 		time.Sleep(time.Millisecond)
 	}
 }
 
 func TestAutoSelectsOnlyCameraAndPersists(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 2)
-	r.core.Rescan()
-	sn := r.core.Snapshot()
-	if sn.Status != StatusConnected || sn.Selected.ID != "a" {
-		t.Fatalf("%+v", sn)
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 2)
+	bench.core.Rescan()
+	snapshot := bench.core.Snapshot()
+	if snapshot.Status != StatusConnected || snapshot.Selected.ID != "a" {
+		t.Fatalf("%+v", snapshot)
 	}
-	if s, ok := r.store.last(); !ok || s.PreferredCamera != "a" {
+	if loaded, ok := bench.store.last(); !ok || loaded.PreferredCamera != "a" {
 		t.Fatal("preferred camera not persisted")
 	}
-	r.waitCalls("a", []float64{1}) // reset to normal on connect
+	bench.waitCalls("a", []float64{1}) // reset to normal on connect
 }
 
 func TestMultipleCamerasNeedSelection(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 2)
-	r.cam.Add("b", "Cam B", 4)
-	r.core.Rescan()
-	if sn := r.core.Snapshot(); sn.Status != StatusSelectCamera || len(sn.Cameras) != 2 {
-		t.Fatalf("%+v", sn)
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 2)
+	bench.camera.Add("b", "Cam B", 4)
+	bench.core.Rescan()
+	if snapshot := bench.core.Snapshot(); snapshot.Status != StatusSelectCamera || len(snapshot.Cameras) != 2 {
+		t.Fatalf("%+v", snapshot)
 	}
-	r.core.SelectCamera("b")
-	r.core.Rescan()
-	if sn := r.core.Snapshot(); sn.Status != StatusConnected || sn.Selected.ID != "b" {
-		t.Fatalf("%+v", sn)
+	bench.core.SelectCamera("b")
+	bench.core.Rescan()
+	if snapshot := bench.core.Snapshot(); snapshot.Status != StatusConnected || snapshot.Selected.ID != "b" {
+		t.Fatalf("%+v", snapshot)
 	}
-	r.waitCalls("b", []float64{1})
-	r.core.Press(hotkey.CloseUp)
-	r.waitCalls("b", []float64{1, 4})
+	bench.waitCalls("b", []float64{1})
+	bench.core.Press(hotkey.CloseUp)
+	bench.waitCalls("b", []float64{1, 4})
 }
 
 func TestCloseUpDefaultsToMaxAndNormalTo1(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 2)
-	r.core.Rescan()
-	r.waitCalls("a", []float64{1})
-	r.core.Press(hotkey.CloseUp)
-	r.waitCalls("a", []float64{1, 2})
-	r.core.Press(hotkey.Normal)
-	r.waitCalls("a", []float64{1, 2, 1})
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 2)
+	bench.core.Rescan()
+	bench.waitCalls("a", []float64{1})
+	bench.core.Press(hotkey.CloseUp)
+	bench.waitCalls("a", []float64{1, 2})
+	bench.core.Press(hotkey.Normal)
+	bench.waitCalls("a", []float64{1, 2, 1})
 }
 
 func TestZoomOverrides(t *testing.T) {
-	s := settings.Defaults()
-	s.CloseUpZoom = 3
-	s.CameraZoom["b"] = settings.ZoomOverride{CloseUp: 1.5, Normal: 1.2}
-	r := newRig(t, s)
-	r.cam.Add("a", "Cam A", 2)
-	r.cam.Add("b", "Cam B", 4)
-	r.core.SelectCamera("a")
-	r.core.Rescan()
-	if m, _ := r.core.Target(hotkey.CloseUp); m != 2 { // 3 clamped to camera max
-		t.Fatalf("a close-up %v", m)
+	loaded := settings.Defaults()
+	loaded.CloseUpZoom = 3
+	loaded.CameraZoom["b"] = settings.ZoomOverride{CloseUp: 1.5, Normal: 1.2}
+	bench := newRig(t, loaded)
+	bench.camera.Add("a", "Cam A", 2)
+	bench.camera.Add("b", "Cam B", 4)
+	bench.core.SelectCamera("a")
+	bench.core.Rescan()
+	if magnification, _ := bench.core.Target(hotkey.CloseUp); magnification != 2 { // 3 clamped to camera max
+		t.Fatalf("a close-up %v", magnification)
 	}
-	r.core.SelectCamera("b")
-	r.core.Rescan()
-	if m, _ := r.core.Target(hotkey.CloseUp); m != 1.5 {
-		t.Fatalf("b close-up %v", m)
+	bench.core.SelectCamera("b")
+	bench.core.Rescan()
+	if magnification, _ := bench.core.Target(hotkey.CloseUp); magnification != 1.5 {
+		t.Fatalf("b close-up %v", magnification)
 	}
-	if m, _ := r.core.Target(hotkey.Normal); m != 1.2 {
-		t.Fatalf("b normal %v", m)
+	if magnification, _ := bench.core.Target(hotkey.Normal); magnification != 1.2 {
+		t.Fatalf("b normal %v", magnification)
 	}
 }
 
 func TestDisconnectDoesNotSwitchAndReconnects(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 2)
-	r.core.Rescan()
-	r.cam.Add("b", "Cam B", 4)
-	r.cam.SetPresent("a", false)
-	r.core.Rescan()
-	sn := r.core.Snapshot()
-	if sn.Status != StatusWaiting || sn.Selected.ID != "a" {
-		t.Fatalf("switched or wrong status: %+v", sn)
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 2)
+	bench.core.Rescan()
+	bench.camera.Add("b", "Cam B", 4)
+	bench.camera.SetPresent("a", false)
+	bench.core.Rescan()
+	snapshot := bench.core.Snapshot()
+	if snapshot.Status != StatusWaiting || snapshot.Selected.ID != "a" {
+		t.Fatalf("switched or wrong status: %+v", snapshot)
 	}
-	if r.cam.OpenCount("a") != 0 || r.cam.OpenCount("b") != 0 {
+	if bench.camera.OpenCount("a") != 0 || bench.camera.OpenCount("b") != 0 {
 		t.Fatal("handles not released / wrong camera opened")
 	}
-	r.core.Press(hotkey.CloseUp) // ignored, must not panic
-	r.cam.SetPresent("a", true)
-	r.core.Rescan()
-	if sn := r.core.Snapshot(); sn.Status != StatusConnected || sn.Selected.ID != "a" {
-		t.Fatalf("%+v", sn)
+	bench.core.Press(hotkey.CloseUp) // ignored, must not panic
+	bench.camera.SetPresent("a", true)
+	bench.core.Rescan()
+	if snapshot := bench.core.Snapshot(); snapshot.Status != StatusConnected || snapshot.Selected.ID != "a" {
+		t.Fatalf("%+v", snapshot)
 	}
 }
 
 func TestCommandFailureReopens(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 2)
-	r.core.Rescan()
-	r.waitCalls("a", []float64{1})
-	r.cam.FailSet(errors.New("gone"))
-	r.core.Press(hotkey.CloseUp)
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 2)
+	bench.core.Rescan()
+	bench.waitCalls("a", []float64{1})
+	bench.camera.FailSet(errors.New("gone"))
+	bench.core.Press(hotkey.CloseUp)
 	deadline := time.Now().Add(2 * time.Second)
-	for r.core.Snapshot().Status != StatusError {
+	for bench.core.Snapshot().Status != StatusError {
 		if time.Now().After(deadline) {
 			t.Fatal("no error status")
 		}
 		time.Sleep(time.Millisecond)
 	}
-	r.cam.FailSet(nil)
-	r.core.Rescan()
-	if sn := r.core.Snapshot(); sn.Status != StatusConnected {
-		t.Fatalf("%+v", sn)
+	bench.camera.FailSet(nil)
+	bench.core.Rescan()
+	if snapshot := bench.core.Snapshot(); snapshot.Status != StatusConnected {
+		t.Fatalf("%+v", snapshot)
 	}
-	if r.cam.Opens() != 2 || r.cam.OpenCount("a") != 1 {
-		t.Fatalf("opens %d open %d", r.cam.Opens(), r.cam.OpenCount("a"))
+	if bench.camera.Opens() != 2 || bench.camera.OpenCount("a") != 1 {
+		t.Fatalf("opens %d open %d", bench.camera.Opens(), bench.camera.OpenCount("a"))
 	}
 }
 
 func TestOpenErrorReported(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 2)
-	r.cam.FailOpen(camera.ErrZoomUnsupported)
-	r.core.Rescan()
-	if sn := r.core.Snapshot(); sn.Status != StatusError || sn.Detail == "" {
-		t.Fatalf("%+v", sn)
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 2)
+	bench.camera.FailOpen(camera.ErrZoomUnsupported)
+	bench.core.Rescan()
+	if snapshot := bench.core.Snapshot(); snapshot.Status != StatusError || snapshot.Detail == "" {
+		t.Fatalf("%+v", snapshot)
 	}
 }
 
 func TestLaterCommandSupersedesPending(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 4)
-	r.core.Rescan()
-	r.waitCalls("a", []float64{1})
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 4)
+	bench.core.Rescan()
+	bench.waitCalls("a", []float64{1})
 	gate := make(chan struct{})
 	entered := make(chan struct{}, 10)
-	r.cam.OnSet(func(float64) { entered <- struct{}{}; <-gate })
-	r.core.Press(hotkey.CloseUp) // worker blocks inside this command
+	bench.camera.OnSet(func(float64) { entered <- struct{}{}; <-gate })
+	bench.core.Press(hotkey.CloseUp) // worker blocks inside this command
 	<-entered
-	r.core.Press(hotkey.Normal)  // pending...
-	r.core.Press(hotkey.CloseUp) // ...superseded by this
-	r.cam.OnSet(nil)
+	bench.core.Press(hotkey.Normal)  // pending...
+	bench.core.Press(hotkey.CloseUp) // ...superseded by this
+	bench.camera.OnSet(nil)
 	close(gate)
-	r.waitCalls("a", []float64{1, 4, 4})
+	bench.waitCalls("a", []float64{1, 4, 4})
 }
 
 func TestStartRegistersAndShutdownUnregisters(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	if err := r.core.Start(); err != nil {
+	bench := newRig(t, settings.Defaults())
+	if err := bench.core.Start(); err != nil {
 		t.Fatal(err)
 	}
-	if k, _ := r.reg.get(hotkey.CloseUp); k != "F14" {
+	if key, _ := bench.registrar.registered(hotkey.CloseUp); key != "F14" {
 		t.Fatal("close-up not registered")
 	}
-	r.core.Shutdown()
-	if _, ok := r.reg.get(hotkey.Normal); ok {
+	bench.core.Shutdown()
+	if _, ok := bench.registrar.registered(hotkey.Normal); ok {
 		t.Fatal("still registered")
 	}
 }
 
 func TestStartReportsUnavailableKey(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.reg.taken["F13"] = true
-	if err := r.core.Start(); !errors.Is(err, hotkey.ErrUnavailable) {
+	bench := newRig(t, settings.Defaults())
+	bench.registrar.taken["F13"] = true
+	if err := bench.core.Start(); !errors.Is(err, hotkey.ErrUnavailable) {
 		t.Fatalf("got %v", err)
 	}
-	if r.core.Snapshot().HotkeyProblem == "" {
+	if bench.core.Snapshot().HotkeyProblem == "" {
 		t.Fatal("problem not surfaced")
 	}
 }
 
 func TestDisableEnable(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 2)
-	r.core.Start()
-	r.core.Rescan()
-	r.waitCalls("a", []float64{1})
-	r.core.SetEnabled(false)
-	if _, ok := r.reg.get(hotkey.Normal); ok {
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 2)
+	bench.core.Start()
+	bench.core.Rescan()
+	bench.waitCalls("a", []float64{1})
+	bench.core.SetEnabled(false)
+	if _, ok := bench.registrar.registered(hotkey.Normal); ok {
 		t.Fatal("still registered")
 	}
-	r.core.Press(hotkey.CloseUp)
+	bench.core.Press(hotkey.CloseUp)
 	time.Sleep(20 * time.Millisecond)
-	r.waitCalls("a", []float64{1})
-	if s, _ := r.store.last(); s.HotkeysEnabled {
+	bench.waitCalls("a", []float64{1})
+	if loaded, _ := bench.store.last(); loaded.HotkeysEnabled {
 		t.Fatal("disabled state not persisted")
 	}
-	r.core.SetEnabled(true)
-	if k, _ := r.reg.get(hotkey.Normal); k != "F13" {
+	bench.core.SetEnabled(true)
+	if key, _ := bench.registrar.registered(hotkey.Normal); key != "F13" {
 		t.Fatal("not re-registered")
 	}
-	r.core.Press(hotkey.CloseUp)
-	r.waitCalls("a", []float64{1, 2})
+	bench.core.Press(hotkey.CloseUp)
+	bench.waitCalls("a", []float64{1, 2})
 }
 
 func TestRebindSuccessPersists(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.core.Start()
-	r.core.BeginRebind(hotkey.CloseUp)
-	if !r.core.Snapshot().Rebinding {
+	bench := newRig(t, settings.Defaults())
+	bench.core.Start()
+	bench.core.BeginRebind(hotkey.CloseUp)
+	if !bench.core.Snapshot().Rebinding {
 		t.Fatal("not rebinding")
 	}
-	if err := r.core.CompleteRebind("F20"); err != nil {
+	if err := bench.core.CompleteRebind("F20"); err != nil {
 		t.Fatal(err)
 	}
-	if k, _ := r.reg.get(hotkey.CloseUp); k != "F20" {
+	if key, _ := bench.registrar.registered(hotkey.CloseUp); key != "F20" {
 		t.Fatal("not registered")
 	}
-	if s, _ := r.store.last(); s.CloseUpKey != "F20" || s.NormalKey != "F13" {
-		t.Fatalf("persisted %+v", s)
+	if loaded, _ := bench.store.last(); loaded.CloseUpKey != "F20" || loaded.NormalKey != "F13" {
+		t.Fatalf("persisted %+v", loaded)
 	}
-	if r.core.Snapshot().Rebinding {
+	if bench.core.Snapshot().Rebinding {
 		t.Fatal("still rebinding")
 	}
 }
 
 func TestRebindDuplicateRejected(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.core.Start()
-	r.core.BeginRebind(hotkey.CloseUp)
-	if err := r.core.CompleteRebind("F13"); !errors.Is(err, hotkey.ErrDuplicate) {
+	bench := newRig(t, settings.Defaults())
+	bench.core.Start()
+	bench.core.BeginRebind(hotkey.CloseUp)
+	if err := bench.core.CompleteRebind("F13"); !errors.Is(err, hotkey.ErrDuplicate) {
 		t.Fatalf("got %v", err)
 	}
-	if k, _ := r.reg.get(hotkey.CloseUp); k != "F14" {
+	if key, _ := bench.registrar.registered(hotkey.CloseUp); key != "F14" {
 		t.Fatal("previous binding lost")
 	}
-	if _, ok := r.store.last(); ok {
+	if _, ok := bench.store.last(); ok {
 		t.Fatal("persisted after rejection")
 	}
 }
 
 func TestRebindRegistrationFailureKeepsOld(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.core.Start()
-	r.reg.taken["F22"] = true
-	r.core.BeginRebind(hotkey.Normal)
-	if err := r.core.CompleteRebind("F22"); !errors.Is(err, hotkey.ErrUnavailable) {
+	bench := newRig(t, settings.Defaults())
+	bench.core.Start()
+	bench.registrar.taken["F22"] = true
+	bench.core.BeginRebind(hotkey.Normal)
+	if err := bench.core.CompleteRebind("F22"); !errors.Is(err, hotkey.ErrUnavailable) {
 		t.Fatalf("got %v", err)
 	}
-	if k, _ := r.reg.get(hotkey.Normal); k != "F13" {
+	if key, _ := bench.registrar.registered(hotkey.Normal); key != "F13" {
 		t.Fatal("previous binding lost")
 	}
-	if r.core.Settings().NormalKey != "F13" {
+	if bench.core.Settings().NormalKey != "F13" {
 		t.Fatal("settings changed")
 	}
-	if _, ok := r.store.last(); ok {
+	if _, ok := bench.store.last(); ok {
 		t.Fatal("persisted after failure")
 	}
 }
 
 func TestRebindCancel(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.core.Start()
-	r.core.BeginRebind(hotkey.Normal)
-	r.core.CancelRebind()
-	if err := r.core.CompleteRebind("F20"); err == nil {
+	bench := newRig(t, settings.Defaults())
+	bench.core.Start()
+	bench.core.BeginRebind(hotkey.Normal)
+	bench.core.CancelRebind()
+	if err := bench.core.CompleteRebind("F20"); err == nil {
 		t.Fatal("completed after cancel")
 	}
-	if r.core.Settings().NormalKey != "F13" {
+	if bench.core.Settings().NormalKey != "F13" {
 		t.Fatal("changed")
 	}
 }
 
 func TestRebindWhileDisabledTestsAvailabilityOnly(t *testing.T) {
-	s := settings.Defaults()
-	s.HotkeysEnabled = false
-	r := newRig(t, s)
-	r.core.Start()
-	r.core.BeginRebind(hotkey.Normal)
-	if err := r.core.CompleteRebind("F19"); err != nil {
+	loaded := settings.Defaults()
+	loaded.HotkeysEnabled = false
+	bench := newRig(t, loaded)
+	bench.core.Start()
+	bench.core.BeginRebind(hotkey.Normal)
+	if err := bench.core.CompleteRebind("F19"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.reg.get(hotkey.Normal); ok {
+	if _, ok := bench.registrar.registered(hotkey.Normal); ok {
 		t.Fatal("registered while disabled")
 	}
-	if r.core.Settings().NormalKey != "F19" {
+	if bench.core.Settings().NormalKey != "F19" {
 		t.Fatal("not saved")
 	}
 }
 
 func TestPressIgnoredWhileRebinding(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 2)
-	r.core.Rescan()
-	r.waitCalls("a", []float64{1})
-	r.core.BeginRebind(hotkey.Normal)
-	r.core.Press(hotkey.CloseUp)
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 2)
+	bench.core.Rescan()
+	bench.waitCalls("a", []float64{1})
+	bench.core.BeginRebind(hotkey.Normal)
+	bench.core.Press(hotkey.CloseUp)
 	time.Sleep(20 * time.Millisecond)
-	r.waitCalls("a", []float64{1})
+	bench.waitCalls("a", []float64{1})
 }
 
 func TestMonitorTriggerAndShutdownReleases(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.core.Start()
-	r.cam.Add("a", "Cam A", 2)
-	r.core.TriggerRescan()
+	bench := newRig(t, settings.Defaults())
+	bench.core.Start()
+	bench.camera.Add("a", "Cam A", 2)
+	bench.core.TriggerRescan()
 	deadline := time.Now().Add(2 * time.Second)
-	for r.core.Snapshot().Status != StatusConnected {
+	for bench.core.Snapshot().Status != StatusConnected {
 		if time.Now().After(deadline) {
 			t.Fatal("not connected")
 		}
 		time.Sleep(time.Millisecond)
 	}
-	r.core.Shutdown()
-	if r.cam.OpenCount("a") != 0 {
+	bench.core.Shutdown()
+	if bench.camera.OpenCount("a") != 0 {
 		t.Fatal("camera not released")
 	}
 }
 
-func levels(sn Snapshot) map[hotkey.Action]float64 {
-	m := map[hotkey.Action]float64{}
-	for _, l := range sn.Actions {
-		m[l.Action] = l.Magnification
+func levels(snapshot Snapshot) map[hotkey.Action]float64 {
+	magnification := map[hotkey.Action]float64{}
+	for _, entry := range snapshot.Actions {
+		magnification[entry.Action] = entry.Magnification
 	}
-	return m
+	return magnification
 }
 
 func TestHalfwayOnlyForCamerasThatHaveIt(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "PowerConf-like", 4)
-	r.cam.Add("b", "Insta360-like", 4)
-	r.cam.SetHalfway("b", 2)
-	r.core.Start()
-	r.core.SelectCamera("a")
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	if l := levels(r.core.Snapshot()); len(l) != 2 || l[hotkey.Normal] != 1 || l[hotkey.CloseUp] != 4 {
-		t.Fatalf("camera a levels %v", l)
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "PowerConf-like", 4)
+	bench.camera.Add("b", "Insta360-like", 4)
+	bench.camera.SetHalfway("b", 2)
+	bench.core.Start()
+	bench.core.SelectCamera("a")
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	if levels := levels(bench.core.Snapshot()); len(levels) != 2 || levels[hotkey.Normal] != 1 || levels[hotkey.CloseUp] != 4 {
+		t.Fatalf("camera a levels %v", levels)
 	}
-	if _, ok := r.reg.get(hotkey.Halfway); ok {
+	if _, ok := bench.registrar.registered(hotkey.Halfway); ok {
 		t.Fatal("halfway registered for a camera without it")
 	}
-	r.core.Press(hotkey.Halfway) // not offered: ignored
-	r.waitCalls("a", []float64{1})
+	bench.core.Press(hotkey.Halfway) // not offered: ignored
+	bench.waitCalls("a", []float64{1})
 
-	r.core.SelectCamera("b")
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	sn := r.core.Snapshot()
-	if l := levels(sn); len(l) != 3 || l[hotkey.Halfway] != 2 || l[hotkey.CloseUp] != 4 {
-		t.Fatalf("camera b levels %v", l)
+	bench.core.SelectCamera("b")
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	snapshot := bench.core.Snapshot()
+	if levels := levels(snapshot); len(levels) != 3 || levels[hotkey.Halfway] != 2 || levels[hotkey.CloseUp] != 4 {
+		t.Fatalf("camera b levels %v", levels)
 	}
-	if sn.Actions[1].Action != hotkey.Halfway {
-		t.Fatalf("order %+v", sn.Actions)
+	if snapshot.Actions[1].Action != hotkey.Halfway {
+		t.Fatalf("order %+v", snapshot.Actions)
 	}
-	if k, ok := r.reg.get(hotkey.Halfway); !ok || k != "F15" {
+	if key, ok := bench.registrar.registered(hotkey.Halfway); !ok || key != "F15" {
 		t.Fatal("halfway not registered for camera b")
 	}
-	r.waitCalls("b", []float64{1})
-	r.core.Press(hotkey.Halfway)
-	r.waitCalls("b", []float64{1, 2})
+	bench.waitCalls("b", []float64{1})
+	bench.core.Press(hotkey.Halfway)
+	bench.waitCalls("b", []float64{1, 2})
 
-	r.core.SelectCamera("a")
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	if _, ok := r.reg.get(hotkey.Halfway); ok {
+	bench.core.SelectCamera("a")
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	if _, ok := bench.registrar.registered(hotkey.Halfway); ok {
 		t.Fatal("halfway still registered after switching back")
 	}
 }
 
 func TestHalfwayOverrides(t *testing.T) {
-	s := settings.Defaults()
-	s.HalfwayZoom = 3
-	s.CameraZoom["b"] = settings.ZoomOverride{Halfway: 1.5}
-	r := newRig(t, s)
-	r.cam.Add("b", "Insta360-like", 4)
-	r.cam.SetHalfway("b", 2)
-	r.core.Rescan()
-	if l := levels(r.core.Snapshot()); l[hotkey.Halfway] != 1.5 {
-		t.Fatalf("per-camera override: %v", l)
+	loaded := settings.Defaults()
+	loaded.HalfwayZoom = 3
+	loaded.CameraZoom["b"] = settings.ZoomOverride{Halfway: 1.5}
+	bench := newRig(t, loaded)
+	bench.camera.Add("b", "Insta360-like", 4)
+	bench.camera.SetHalfway("b", 2)
+	bench.core.Rescan()
+	if levels := levels(bench.core.Snapshot()); levels[hotkey.Halfway] != 1.5 {
+		t.Fatalf("per-camera override: %v", levels)
 	}
-	r.waitCalls("b", []float64{1})
-	r.core.Press(hotkey.Halfway)
-	r.waitCalls("b", []float64{1, 1.5})
+	bench.waitCalls("b", []float64{1})
+	bench.core.Press(hotkey.Halfway)
+	bench.waitCalls("b", []float64{1, 1.5})
 }
 
 func TestHalfwayLevelsKnownWhileDisconnected(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("b", "Insta360-like", 4)
-	r.cam.SetHalfway("b", 2)
-	r.core.Rescan()
-	r.cam.SetPresent("b", false)
-	r.core.Rescan()
-	sn := r.core.Snapshot()
-	if sn.Status != StatusWaiting || levels(sn)[hotkey.Halfway] != 2 {
-		t.Fatalf("%v %v", sn.Status, levels(sn))
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("b", "Insta360-like", 4)
+	bench.camera.SetHalfway("b", 2)
+	bench.core.Rescan()
+	bench.camera.SetPresent("b", false)
+	bench.core.Rescan()
+	snapshot := bench.core.Snapshot()
+	if snapshot.Status != StatusWaiting || levels(snapshot)[hotkey.Halfway] != 2 {
+		t.Fatalf("%v %v", snapshot.Status, levels(snapshot))
 	}
 }
 
 func TestRebindHalfwayWithoutHalfwayCameraOnlyTests(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "PowerConf-like", 4)
-	r.core.Start()
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	r.core.BeginRebind(hotkey.Halfway)
-	if err := r.core.CompleteRebind("F18"); err != nil {
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "PowerConf-like", 4)
+	bench.core.Start()
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	bench.core.BeginRebind(hotkey.Halfway)
+	if err := bench.core.CompleteRebind("F18"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.reg.get(hotkey.Halfway); ok {
+	if _, ok := bench.registrar.registered(hotkey.Halfway); ok {
 		t.Fatal("halfway left registered on a camera without it")
 	}
-	if s, _ := r.store.last(); s.HalfwayKey != "F18" {
-		t.Fatalf("not saved: %+v", s)
+	if loaded, _ := bench.store.last(); loaded.HalfwayKey != "F18" {
+		t.Fatalf("not saved: %+v", loaded)
 	}
-	r.core.BeginRebind(hotkey.Normal)
-	if err := r.core.CompleteRebind("F18"); !errors.Is(err, hotkey.ErrDuplicate) {
+	bench.core.BeginRebind(hotkey.Normal)
+	if err := bench.core.CompleteRebind("F18"); !errors.Is(err, hotkey.ErrDuplicate) {
 		t.Fatalf("duplicate with halfway accepted: %v", err)
 	}
 }
 
 func TestDisabledRegistersNothingEvenWithHalfway(t *testing.T) {
-	s := settings.Defaults()
-	s.HotkeysEnabled = false
-	r := newRig(t, s)
-	r.cam.Add("b", "Insta360-like", 4)
-	r.cam.SetHalfway("b", 2)
-	r.core.Start()
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	for _, a := range hotkey.Actions {
-		if _, ok := r.reg.get(a); ok {
-			t.Fatalf("%s registered while disabled", a)
+	loaded := settings.Defaults()
+	loaded.HotkeysEnabled = false
+	bench := newRig(t, loaded)
+	bench.camera.Add("b", "Insta360-like", 4)
+	bench.camera.SetHalfway("b", 2)
+	bench.core.Start()
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	for _, action := range hotkey.Actions {
+		if _, ok := bench.registrar.registered(action); ok {
+			t.Fatalf("%s registered while disabled", action)
 		}
 	}
-	r.core.SetEnabled(true)
-	if k, _ := r.reg.get(hotkey.Halfway); k != "F15" {
+	bench.core.SetEnabled(true)
+	if key, _ := bench.registrar.registered(hotkey.Halfway); key != "F15" {
 		t.Fatal("halfway not registered on enable")
 	}
 }
 
 func TestMIDIBindingFreesKeyAndPresses(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "Cam A", 4)
-	r.core.Start()
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	r.waitCalls("a", []float64{1})
-	r.core.BeginRebind(hotkey.CloseUp)
-	if !r.core.Rebinding() {
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "Cam A", 4)
+	bench.core.Start()
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	bench.waitCalls("a", []float64{1})
+	bench.core.BeginRebind(hotkey.CloseUp)
+	if !bench.core.Rebinding() {
 		t.Fatal("Rebinding false")
 	}
-	if err := r.core.CompleteRebind("MIDI CC 1/32"); err != nil {
+	if err := bench.core.CompleteRebind("MIDI CC 1/32"); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := r.reg.get(hotkey.CloseUp); ok {
+	if _, ok := bench.registrar.registered(hotkey.CloseUp); ok {
 		t.Fatal("close-up key still registered after binding MIDI")
 	}
-	if s, _ := r.store.last(); s.CloseUpKey != "MIDI CC 1/32" {
-		t.Fatalf("not saved: %+v", s)
+	if loaded, _ := bench.store.last(); loaded.CloseUpKey != "MIDI CC 1/32" {
+		t.Fatalf("not saved: %+v", loaded)
 	}
-	r.core.SyncHotkeys()
-	if _, ok := r.reg.get(hotkey.CloseUp); ok {
+	bench.core.SyncHotkeys()
+	if _, ok := bench.registrar.registered(hotkey.CloseUp); ok {
 		t.Fatal("sync registered a MIDI-bound action")
 	}
-	if !r.core.PressBinding("MIDI CC 1/32") {
+	if !bench.core.PressBinding("MIDI CC 1/32") {
 		t.Fatal("binding not found")
 	}
-	r.waitCalls("a", []float64{1, 4})
-	if r.core.PressBinding("MIDI CC 1/33") {
+	bench.waitCalls("a", []float64{1, 4})
+	if bench.core.PressBinding("MIDI CC 1/33") {
 		t.Fatal("unbound trigger pressed something")
 	}
 
 	// Back to a key: registered again.
-	r.core.BeginRebind(hotkey.CloseUp)
-	if err := r.core.CompleteRebind("F14"); err != nil {
+	bench.core.BeginRebind(hotkey.CloseUp)
+	if err := bench.core.CompleteRebind("F14"); err != nil {
 		t.Fatal(err)
 	}
-	if k, ok := r.reg.get(hotkey.CloseUp); !ok || k != "F14" {
+	if key, ok := bench.registrar.registered(hotkey.CloseUp); !ok || key != "F14" {
 		t.Fatal("key not registered after rebinding from MIDI")
 	}
 }
 
 func TestMIDIPressGatedLikeKeys(t *testing.T) {
-	s := settings.Defaults()
-	s.CloseUpKey = "MIDI CC 1/32"
-	r := newRig(t, s)
-	r.cam.Add("a", "Cam A", 4)
-	r.core.Rescan()
-	r.waitCalls("a", []float64{1})
-	r.core.SetEnabled(false)
-	r.core.PressBinding("MIDI CC 1/32")
-	r.core.SetEnabled(true)
-	r.core.BeginRebind(hotkey.Normal)
-	r.core.PressBinding("MIDI CC 1/32") // ignored while rebinding
-	r.core.CancelRebind()
+	loaded := settings.Defaults()
+	loaded.CloseUpKey = "MIDI CC 1/32"
+	bench := newRig(t, loaded)
+	bench.camera.Add("a", "Cam A", 4)
+	bench.core.Rescan()
+	bench.waitCalls("a", []float64{1})
+	bench.core.SetEnabled(false)
+	bench.core.PressBinding("MIDI CC 1/32")
+	bench.core.SetEnabled(true)
+	bench.core.BeginRebind(hotkey.Normal)
+	bench.core.PressBinding("MIDI CC 1/32") // ignored while rebinding
+	bench.core.CancelRebind()
 	time.Sleep(20 * time.Millisecond)
-	r.waitCalls("a", []float64{1})
+	bench.waitCalls("a", []float64{1})
 }
 
-func waitTracking(t *testing.T, r *rig, id string, n int) []bool {
+func waitTracking(t *testing.T, bench *rig, id string, expected int) []bool {
 	t.Helper()
 	deadline := time.Now().Add(2 * time.Second)
 	for {
-		if c := r.cam.TrackingCalls(id); len(c) >= n {
-			return c
+		if calls := bench.camera.TrackingCalls(id); len(calls) >= expected {
+			return calls
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("tracking calls %v; want %d", r.cam.TrackingCalls(id), n)
+			t.Fatalf("tracking calls %v; want %d", bench.camera.TrackingCalls(id), expected)
 		}
 		time.Sleep(time.Millisecond)
 	}
 }
 
 func TestTrackingOnlyForCamerasThatCanTrack(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "PowerConf-like", 4)
-	r.cam.Add("b", "Insta360-like", 4)
-	r.cam.SetHalfway("b", 2)
-	r.cam.SetTrackingCapable("b", true)
-	r.core.Start()
-	r.core.SelectCamera("a")
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	if _, ok := levels(r.core.Snapshot())[hotkey.Tracking]; ok {
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "PowerConf-like", 4)
+	bench.camera.Add("b", "Insta360-like", 4)
+	bench.camera.SetHalfway("b", 2)
+	bench.camera.SetTrackingCapable("b", true)
+	bench.core.Start()
+	bench.core.SelectCamera("a")
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	if _, ok := levels(bench.core.Snapshot())[hotkey.Tracking]; ok {
 		t.Fatal("tracking offered for a camera without it")
 	}
-	if _, ok := r.reg.get(hotkey.Tracking); ok {
+	if _, ok := bench.registrar.registered(hotkey.Tracking); ok {
 		t.Fatal("F16 registered for a camera without tracking")
 	}
-	r.core.Press(hotkey.Tracking) // ignored
+	bench.core.Press(hotkey.Tracking) // ignored
 
-	r.core.SelectCamera("b")
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	sn := r.core.Snapshot()
-	last := sn.Actions[len(sn.Actions)-1]
-	if last.Action != hotkey.Tracking || last.Magnification != 0 || len(sn.Actions) != 4 {
-		t.Fatalf("actions %+v", sn.Actions)
+	bench.core.SelectCamera("b")
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	snapshot := bench.core.Snapshot()
+	last := snapshot.Actions[len(snapshot.Actions)-1]
+	if last.Action != hotkey.Tracking || last.Magnification != 0 || len(snapshot.Actions) != 4 {
+		t.Fatalf("actions %+v", snapshot.Actions)
 	}
-	if k, ok := r.reg.get(hotkey.Tracking); !ok || k != "F16" {
+	if key, ok := bench.registrar.registered(hotkey.Tracking); !ok || key != "F16" {
 		t.Fatal("F16 not registered for a tracking camera")
 	}
-	r.core.Press(hotkey.Tracking) // off -> on
-	if c := waitTracking(t, r, "b", 1); !c[0] {
-		t.Fatalf("first press: tracking %v", c[0])
+	bench.core.Press(hotkey.Tracking) // off -> on
+	if calls := waitTracking(t, bench, "b", 1); !calls[0] {
+		t.Fatalf("first press: tracking %v", calls[0])
 	}
-	r.core.Press(hotkey.Tracking) // on -> off
-	if c := waitTracking(t, r, "b", 2); c[1] {
+	bench.core.Press(hotkey.Tracking) // on -> off
+	if calls := waitTracking(t, bench, "b", 2); calls[1] {
 		t.Fatal("second press didn't turn tracking off")
 	}
 	// The camera drops tracking by itself; the next press reads that and
 	// turns it on, rather than toggling a stale state off.
-	r.core.Press(hotkey.Tracking) // off -> on
-	waitTracking(t, r, "b", 3)
-	r.cam.SetTrackingState("b", false)
-	r.core.Press(hotkey.Tracking)
-	if c := waitTracking(t, r, "b", 4); !c[3] {
+	bench.core.Press(hotkey.Tracking) // off -> on
+	waitTracking(t, bench, "b", 3)
+	bench.camera.SetTrackingState("b", false)
+	bench.core.Press(hotkey.Tracking)
+	if calls := waitTracking(t, bench, "b", 4); !calls[3] {
 		t.Fatal("press after the camera changed mode by itself went the wrong way")
 	}
-	if len(r.cam.TrackingCalls("a")) != 0 {
+	if len(bench.camera.TrackingCalls("a")) != 0 {
 		t.Fatal("tracking sent to the camera without it")
 	}
 }
@@ -656,76 +656,76 @@ func TestTrackingOnlyForCamerasThatCanTrack(t *testing.T) {
 // Tracking and zoom have separate slots: a zoom press while a tracking
 // press is pending doesn't cancel it, and vice versa.
 func TestTrackingAndZoomDontSupersedeEachOther(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("b", "Insta360-like", 4)
-	r.cam.SetTrackingCapable("b", true)
-	r.core.Rescan()
-	r.waitCalls("b", []float64{1})
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("b", "Insta360-like", 4)
+	bench.camera.SetTrackingCapable("b", true)
+	bench.core.Rescan()
+	bench.waitCalls("b", []float64{1})
 	gate := make(chan struct{})
 	entered := make(chan struct{}, 10)
-	r.cam.OnSet(func(float64) { entered <- struct{}{}; <-gate })
-	r.core.Press(hotkey.CloseUp) // worker blocks inside this zoom
+	bench.camera.OnSet(func(float64) { entered <- struct{}{}; <-gate })
+	bench.core.Press(hotkey.CloseUp) // worker blocks inside this zoom
 	<-entered
-	r.core.Press(hotkey.Tracking) // pending
-	r.core.Press(hotkey.Normal)   // pending zoom: must not cancel tracking
-	r.cam.OnSet(nil)
+	bench.core.Press(hotkey.Tracking) // pending
+	bench.core.Press(hotkey.Normal)   // pending zoom: must not cancel tracking
+	bench.camera.OnSet(nil)
 	close(gate)
-	r.waitCalls("b", []float64{1, 4, 1})
-	waitTracking(t, r, "b", 1)
+	bench.waitCalls("b", []float64{1, 4, 1})
+	waitTracking(t, bench, "b", 1)
 }
 
 func TestGesturesToggleOnlyWhereSupported(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.cam.Add("a", "PowerConf-like", 4)
-	r.cam.Add("b", "Insta360-like", 4)
-	r.cam.SetTrackingCapable("b", true)
-	r.cam.SetGesturesCapable("b", true)
-	r.core.Start()
-	r.core.SelectCamera("a")
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	if _, ok := r.reg.get(hotkey.Gestures); ok {
+	bench := newRig(t, settings.Defaults())
+	bench.camera.Add("a", "PowerConf-like", 4)
+	bench.camera.Add("b", "Insta360-like", 4)
+	bench.camera.SetTrackingCapable("b", true)
+	bench.camera.SetGesturesCapable("b", true)
+	bench.core.Start()
+	bench.core.SelectCamera("a")
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	if _, ok := bench.registrar.registered(hotkey.Gestures); ok {
 		t.Fatal("F17 registered for a camera without gestures")
 	}
-	r.core.SelectCamera("b")
-	r.core.Rescan()
-	r.core.SyncHotkeys()
-	if k, ok := r.reg.get(hotkey.Gestures); !ok || k != "F17" {
+	bench.core.SelectCamera("b")
+	bench.core.Rescan()
+	bench.core.SyncHotkeys()
+	if key, ok := bench.registrar.registered(hotkey.Gestures); !ok || key != "F17" {
 		t.Fatal("F17 not registered for a gesture camera")
 	}
-	sn := r.core.Snapshot()
-	if last := sn.Actions[len(sn.Actions)-1]; last.Action != hotkey.Gestures || last.Magnification != 0 {
-		t.Fatalf("actions %+v", sn.Actions)
+	snapshot := bench.core.Snapshot()
+	if last := snapshot.Actions[len(snapshot.Actions)-1]; last.Action != hotkey.Gestures || last.Magnification != 0 {
+		t.Fatalf("actions %+v", snapshot.Actions)
 	}
-	r.core.Press(hotkey.Gestures) // on (mock default) -> off
-	r.core.Press(hotkey.Tracking) // separate slot: neither cancels the other
+	bench.core.Press(hotkey.Gestures) // on (mock default) -> off
+	bench.core.Press(hotkey.Tracking) // separate slot: neither cancels the other
 	deadline := time.Now().Add(2 * time.Second)
-	for len(r.cam.GestureCalls("b")) < 1 || len(r.cam.TrackingCalls("b")) < 1 {
+	for len(bench.camera.GestureCalls("b")) < 1 || len(bench.camera.TrackingCalls("b")) < 1 {
 		if time.Now().After(deadline) {
-			t.Fatalf("gestures %v tracking %v", r.cam.GestureCalls("b"), r.cam.TrackingCalls("b"))
+			t.Fatalf("gestures %v tracking %v", bench.camera.GestureCalls("b"), bench.camera.TrackingCalls("b"))
 		}
 		time.Sleep(time.Millisecond)
 	}
-	if r.cam.GestureCalls("b")[0] {
+	if bench.camera.GestureCalls("b")[0] {
 		t.Fatal("first gesture press didn't switch gestures off")
 	}
 }
 
 type countingWriter struct {
-	mu   sync.Mutex
-	text strings.Builder
+	mutex sync.Mutex
+	text  strings.Builder
 }
 
-func (w *countingWriter) Write(line []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.text.Write(line)
+func (writer *countingWriter) Write(line []byte) (int, error) {
+	writer.mutex.Lock()
+	defer writer.mutex.Unlock()
+	return writer.text.Write(line)
 }
 
-func (w *countingWriter) count(phrase string) int {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return strings.Count(w.text.String(), phrase)
+func (writer *countingWriter) count(phrase string) int {
+	writer.mutex.Lock()
+	defer writer.mutex.Unlock()
+	return strings.Count(writer.text.String(), phrase)
 }
 
 // A camera that opens but refuses every command is retried with growing pauses
@@ -734,7 +734,7 @@ func TestRefusingCameraIsRetriedWithPauses(t *testing.T) {
 	adapter, logged := mock.New("mock"), &countingWriter{}
 	adapter.Add("a", "Cam A", 4)
 	adapter.FailSet(errors.New("refused"))
-	core := New(Options{Adapters: []camera.Adapter{adapter}, Registrar: newReg(), Store: &fakeStore{},
+	core := New(Options{Adapters: []camera.Adapter{adapter}, Registrar: newRegistrar(), Store: &fakeStore{},
 		Settings: settings.Defaults(), Logger: log.New(logged, "", 0), RetryDelay: 20 * time.Millisecond})
 	defer core.Shutdown()
 	core.Start()
@@ -758,35 +758,35 @@ func TestRefusingCameraIsRetriedWithPauses(t *testing.T) {
 // Rebinding to the key already bound takes the key if it is free now, and says
 // so if it is not (DCU-031).
 func TestRebindToTheSameKeyRegistersIt(t *testing.T) {
-	r := newRig(t, settings.Defaults())
-	r.reg.taken["F14"] = true
-	r.core.Start()
-	r.core.BeginRebind(hotkey.CloseUp)
-	if err := r.core.CompleteRebind("F14"); !errors.Is(err, hotkey.ErrUnavailable) {
+	bench := newRig(t, settings.Defaults())
+	bench.registrar.taken["F14"] = true
+	bench.core.Start()
+	bench.core.BeginRebind(hotkey.CloseUp)
+	if err := bench.core.CompleteRebind("F14"); !errors.Is(err, hotkey.ErrUnavailable) {
 		t.Errorf("still taken: got %v; want unavailable", err)
 	}
-	r.reg.taken["F14"] = false // the other application has let go
-	r.core.BeginRebind(hotkey.CloseUp)
-	if err := r.core.CompleteRebind("F14"); err != nil {
+	bench.registrar.taken["F14"] = false // the other application has let go
+	bench.core.BeginRebind(hotkey.CloseUp)
+	if err := bench.core.CompleteRebind("F14"); err != nil {
 		t.Errorf("now free: %v", err)
 	}
-	if key, registered := r.reg.get(hotkey.CloseUp); !registered || key != "F14" {
+	if key, registered := bench.registrar.registered(hotkey.CloseUp); !registered || key != "F14" {
 		t.Errorf("registered %v %q; want F14", registered, key)
 	}
-	if problem := r.core.Snapshot().HotkeyProblem; problem != "" {
+	if problem := bench.core.Snapshot().HotkeyProblem; problem != "" {
 		t.Errorf("problem still shown: %s", problem)
 	}
 }
 
 type failingStore struct{ failure error }
 
-func (s *failingStore) Save(settings.Settings) error { return s.failure }
+func (store *failingStore) Save(settings.Settings) error { return store.failure }
 
 // Settings that could not be saved still apply, and the problem is shown until a
 // save works (DCU-032).
 func TestUnsavedSettingsAreReported(t *testing.T) {
 	store := &failingStore{failure: errors.New("disk full")}
-	core := New(Options{Registrar: newReg(), Store: store, Settings: settings.Defaults()})
+	core := New(Options{Registrar: newRegistrar(), Store: store, Settings: settings.Defaults()})
 	defer core.Shutdown()
 	core.Start()
 	core.BeginRebind(hotkey.CloseUp)

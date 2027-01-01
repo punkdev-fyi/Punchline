@@ -27,10 +27,10 @@ const (
 // knownModes are the mode byte values reported for this control.
 var knownModes = map[byte]string{0: "normal", 1: "AI tracking", 4: "whiteboard", 5: "overhead", 6: "desk view", 7: "auto framing", 8: "smart whiteboard", 0x0a: "smart whiteboard"}
 
-func unitFor(cs uvc.Controls, guid string) (uint8, bool) {
-	for _, e := range cs.Extensions {
-		if e.GUID == guid {
-			return e.Unit, true
+func unitFor(advertised uvc.Controls, guid string) (uint8, bool) {
+	for _, extension := range advertised.Extensions {
+		if extension.GUID == guid {
+			return extension.Unit, true
 		}
 	}
 	return 0, false
@@ -39,65 +39,65 @@ func unitFor(cs uvc.Controls, guid string) (uint8, bool) {
 // setTracking sets the Insta360 mode to AI tracking (on) or normal (off) by
 // read-modify-write of the mode control, then reads it back. It writes one
 // control, at exactly its GET_LEN, changing only bytes 0 and 1.
-func setTracking(b uvc.Backend, n uvc.Node, on bool) error {
-	c, err := b.Open(n.Path)
+func setTracking(backend uvc.Backend, node uvc.Node, on bool) error {
+	control, err := backend.Open(node.Path)
 	if err != nil {
 		return err
 	}
-	defer c.Close()
-	in, ok1 := c.(uvc.Inspector)
-	w, ok2 := c.(uvc.ExtensionWriter)
-	if !ok1 || !ok2 {
+	defer control.Close()
+	inspector, lengthKnown := control.(uvc.Inspector)
+	writer, valueKnown := control.(uvc.ExtensionWriter)
+	if !lengthKnown || !valueKnown {
 		return fmt.Errorf("vendor controls aren't available on this platform yet (macOS only)")
 	}
-	cs, err := in.Controls()
+	advertised, err := inspector.Controls()
 	if err != nil {
 		return err
 	}
-	unit, ok := unitFor(cs, instaModeGUID)
+	unit, ok := unitFor(advertised, instaModeGUID)
 	if !ok {
-		return fmt.Errorf("%s has no Insta360 mode unit (GUID %s)", n.Name, instaModeGUID)
+		return fmt.Errorf("%s has no Insta360 mode unit (GUID %s)", node.Name, instaModeGUID)
 	}
-	flagUnit, hasFlag := unitFor(cs, instaFlagGUID)
+	flagUnit, hasFlag := unitFor(advertised, instaFlagGUID)
 
-	l, err := in.Read(unit, instaModeSelector, uvc.GetLen, 2)
-	if err != nil || len(l) < 2 {
+	length, err := inspector.Read(unit, instaModeSelector, uvc.GetLen, 2)
+	if err != nil || len(length) < 2 {
 		return fmt.Errorf("GET_LEN: %v", err)
 	}
-	size := int(l[0]) | int(l[1])<<8
+	size := int(length[0]) | int(length[1])<<8
 	if size < 2 {
 		return fmt.Errorf("mode control is only %d bytes", size)
 	}
-	cur, err := in.Read(unit, instaModeSelector, uvc.GetCur, size)
-	if err != nil || len(cur) != size {
-		return fmt.Errorf("GET_CUR: %v (%d of %d bytes)", err, len(cur), size)
+	current, err := inspector.Read(unit, instaModeSelector, uvc.GetCur, size)
+	if err != nil || len(current) != size {
+		return fmt.Errorf("GET_CUR: %v (%d of %d bytes)", err, len(current), size)
 	}
-	name, known := knownModes[cur[0]]
+	name, known := knownModes[current[0]]
 	if !known {
-		return fmt.Errorf("current mode byte 0x%02x is not a known mode; not writing", cur[0])
+		return fmt.Errorf("current mode byte 0x%02x is not a known mode; not writing", current[0])
 	}
-	report := func(label string, v []byte) {
-		flag := "?"
+	report := func(label string, value []byte) {
+		flagText := "?"
 		if hasFlag {
-			if f, err := in.Read(flagUnit, instaFlagSelector, uvc.GetCur, 1); err == nil && len(f) == 1 {
-				flag = fmt.Sprintf("%02x", f[0])
+			if flags, err := inspector.Read(flagUnit, instaFlagSelector, uvc.GetCur, 1); err == nil && len(flags) == 1 {
+				flagText = fmt.Sprintf("%02x", flags[0])
 			}
 		}
-		fmt.Printf("%-7s mode byte 0x%02x (%s), flag byte 0x%02x; unit %d/%d = %s\n", label, v[0], knownModes[v[0]], v[1], flagUnit, instaFlagSelector, flag)
+		fmt.Printf("%-7s mode byte 0x%02x (%s), flag byte 0x%02x; unit %d/%d = %s\n", label, value[0], knownModes[value[0]], value[1], flagUnit, instaFlagSelector, flagText)
 	}
-	report("before", cur)
+	report("before", current)
 
 	want := instaModeNormal
 	if on {
 		want = instaModeTracking
 	}
-	if cur[0] == want && cur[1] == 0 {
+	if current[0] == want && current[1] == 0 {
 		fmt.Printf("already %s; nothing written\n", name)
 		return nil
 	}
-	next := append([]byte(nil), cur...)
+	next := append([]byte(nil), current...)
 	next[0], next[1] = want, 0x00
-	if err := w.Write(unit, instaModeSelector, next); err != nil {
+	if err := writer.Write(unit, instaModeSelector, next); err != nil {
 		return err
 	}
 	// The camera reads 0xff while it switches modes (seen on the Link 2
@@ -105,7 +105,7 @@ func setTracking(b uvc.Backend, n uvc.Node, on bool) error {
 	var after []byte
 	start := time.Now()
 	for {
-		after, err = in.Read(unit, instaModeSelector, uvc.GetCur, size)
+		after, err = inspector.Read(unit, instaModeSelector, uvc.GetCur, size)
 		if err != nil || len(after) != size {
 			return fmt.Errorf("read back: %v", err)
 		}

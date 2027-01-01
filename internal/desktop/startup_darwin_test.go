@@ -19,35 +19,35 @@ func TestIsTemporary(t *testing.T) {
 }
 
 func TestLaunchAgentPlistEscapes(t *testing.T) {
-	p := string(launchAgentPlist("/Users/a&b/App <1>.app/Contents/MacOS/punchline"))
-	if !strings.Contains(p, "<string>/Users/a&amp;b/App &lt;1&gt;.app/Contents/MacOS/punchline</string>") {
-		t.Fatal(p)
+	path := string(launchAgentPlist("/Users/a&b/App <1>.app/Contents/MacOS/punchline"))
+	if !strings.Contains(path, "<string>/Users/a&amp;b/App &lt;1&gt;.app/Contents/MacOS/punchline</string>") {
+		t.Fatal(path)
 	}
-	if !strings.Contains(p, "<string>com.thescottbot.punchline</string>") {
+	if !strings.Contains(path, "<string>com.thescottbot.punchline</string>") {
 		t.Fatal("label missing")
 	}
 }
 
 // The install script writes the same LaunchAgent as the menu toggle.
 func TestScriptPlistMatchesApp(t *testing.T) {
-	b, err := os.ReadFile("../../scripts/macos/punchline.sh")
+	content, err := os.ReadFile("../../scripts/macos/punchline.sh")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := string(b)
+	script := string(content)
 	const open = "cat > \"$PLIST.tmp\" <<EOF\n"
-	i := strings.Index(s, open)
-	if i < 0 {
+	start := strings.Index(script, open)
+	if start < 0 {
 		t.Fatal("plist heredoc not found in script")
 	}
-	body := s[i+len(open):]
+	body := script[start+len(open):]
 	body = body[:strings.Index(body, "\nEOF\n")+1]
-	exe := "/Users/a&b/Applications/Punchline.app/Contents/MacOS/punchline"
+	executable := "/Users/a&b/Applications/Punchline.app/Contents/MacOS/punchline"
 	body = strings.NewReplacer(
 		"$LABEL", "com.thescottbot.punchline",
 		`$(xml_escape "$EXE")`, "/Users/a&amp;b/Applications/Punchline.app/Contents/MacOS/punchline",
 	).Replace(body)
-	if want := string(launchAgentPlist(exe)); body != want {
+	if want := string(launchAgentPlist(executable)); body != want {
 		t.Fatalf("script plist differs from app plist:\nscript:\n%s\napp:\n%s", body, want)
 	}
 }

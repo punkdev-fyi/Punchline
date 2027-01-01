@@ -6,7 +6,8 @@
 //   - Desktop integration never imports camera adapters or backends.
 //   - Nothing imports networking packages (no telemetry, no network).
 //
-// It also keeps the dashes the engineering datum forbids out of every text file.
+// It also keeps the dashes the engineering datum forbids out of every text file,
+// and names that say nothing out of the code.
 package repocheck
 
 import (
@@ -47,33 +48,33 @@ var forbiddenForDesktop = []string{"internal/uvc", "internal/camera/"}
 // "internal/camera/" forbids adapters but not the camera interface);
 // other entries match the package and its subpackages.
 func matchesAny(local string, list []string) bool {
-	for _, b := range list {
-		if strings.HasSuffix(b, "/") {
-			if strings.HasPrefix(local, b) {
+	for _, listed := range list {
+		if strings.HasSuffix(listed, "/") {
+			if strings.HasPrefix(local, listed) {
 				return true
 			}
-		} else if hasPrefixPath(local, b) {
+		} else if hasPrefixPath(local, listed) {
 			return true
 		}
 	}
 	return false
 }
 
-func hasPrefixPath(imp, p string) bool {
-	return imp == p || strings.HasPrefix(imp, p+"/")
+func hasPrefixPath(importPath, path string) bool {
+	return importPath == path || strings.HasPrefix(importPath, path+"/")
 }
 
 // Check scans root and returns one message per violation.
 func Check(root string) ([]string, error) {
-	var out []string
-	fset := token.NewFileSet()
-	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+	var violations []string
+	files := token.NewFileSet()
+	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
-		if d.IsDir() {
-			n := d.Name()
-			if path != root && (strings.HasPrefix(n, ".") || n == "testdata" || n == "vendor" || n == "third_party") {
+		if entry.IsDir() {
+			name := entry.Name()
+			if path != root && (strings.HasPrefix(name, ".") || name == "testdata" || name == "vendor" || name == "third_party") {
 				return filepath.SkipDir
 			}
 			return nil
@@ -81,27 +82,27 @@ func Check(root string) ([]string, error) {
 		if !strings.HasSuffix(path, ".go") {
 			return nil
 		}
-		rel, _ := filepath.Rel(root, filepath.Dir(path))
-		pkg := filepath.ToSlash(rel)
-		f, err := parser.ParseFile(fset, path, nil, parser.ImportsOnly)
+		relative, _ := filepath.Rel(root, filepath.Dir(path))
+		packagePath := filepath.ToSlash(relative)
+		parsed, err := parser.ParseFile(files, path, nil, parser.ImportsOnly)
 		if err != nil {
 			return err
 		}
 		file := filepath.ToSlash(mustRel(root, path))
 		test := strings.HasSuffix(path, "_test.go")
-		for _, is := range f.Imports {
-			imp, _ := strconv.Unquote(is.Path.Value)
-			local := strings.TrimPrefix(imp, module+"/")
-			isLocal := local != imp
-			for _, n := range networkImports {
-				if hasPrefixPath(imp, n) {
-					out = append(out, fmt.Sprintf("%s: network import %q", file, imp))
+		for _, spec := range parsed.Imports {
+			importPath, _ := strconv.Unquote(spec.Path.Value)
+			local := strings.TrimPrefix(importPath, module+"/")
+			isLocal := local != importPath
+			for _, name := range networkImports {
+				if hasPrefixPath(importPath, name) {
+					violations = append(violations, fmt.Sprintf("%s: network import %q", file, importPath))
 				}
 			}
-			if !osPackages[pkg] && !test {
-				for _, o := range osImports {
-					if hasPrefixPath(imp, o) {
-						out = append(out, fmt.Sprintf("%s: OS import %q outside OS-facing packages", file, imp))
+			if !osPackages[packagePath] && !test {
+				for _, restricted := range osImports {
+					if hasPrefixPath(importPath, restricted) {
+						violations = append(violations, fmt.Sprintf("%s: OS import %q outside OS-facing packages", file, importPath))
 					}
 				}
 			}
@@ -109,25 +110,25 @@ func Check(root string) ([]string, error) {
 				continue
 			}
 			mockInTest := test && local == "internal/camera/mock"
-			for _, p := range pure {
-				if pkg == p && matchesAny(local, forbiddenForPure) && !mockInTest {
-					out = append(out, fmt.Sprintf("%s: core package imports %q", file, imp))
+			for _, purePackage := range pure {
+				if packagePath == purePackage && matchesAny(local, forbiddenForPure) && !mockInTest {
+					violations = append(violations, fmt.Sprintf("%s: core package imports %q", file, importPath))
 				}
 			}
-			if pkg == "internal/desktop" && matchesAny(local, forbiddenForDesktop) && !mockInTest {
-				out = append(out, fmt.Sprintf("%s: desktop imports camera implementation %q", file, imp))
+			if packagePath == "internal/desktop" && matchesAny(local, forbiddenForDesktop) && !mockInTest {
+				violations = append(violations, fmt.Sprintf("%s: desktop imports camera implementation %q", file, importPath))
 			}
 		}
 		return nil
 	})
-	sort.Strings(out)
-	return out, err
+	sort.Strings(violations)
+	return violations, err
 }
 
-func mustRel(root, p string) string {
-	r, err := filepath.Rel(root, p)
+func mustRel(root, path string) string {
+	relative, err := filepath.Rel(root, path)
 	if err != nil {
-		return p
+		return path
 	}
-	return r
+	return relative
 }

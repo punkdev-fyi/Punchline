@@ -23,59 +23,59 @@ const (
 	approvedKeyPath = `Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run`
 )
 
-func startupState(exe string) StartupState {
-	st := StartupState{Available: true}
-	if isTemporary(exe) {
-		st.Available, st.Note = false, "unavailable from a temporary build"
+func startupState(executable string) StartupState {
+	state := StartupState{Available: true}
+	if isTemporary(executable) {
+		state.Available, state.Note = false, "unavailable from a temporary build"
 	}
-	k, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.QUERY_VALUE)
+	registryKey, err := registry.OpenKey(registry.CURRENT_USER, runKeyPath, registry.QUERY_VALUE)
 	if err != nil {
-		return st
+		return state
 	}
-	defer k.Close()
-	if _, _, err := k.GetStringValue(product.ShortName); err != nil {
-		return st
+	defer registryKey.Close()
+	if _, _, err := registryKey.GetStringValue(product.ShortName); err != nil {
+		return state
 	}
-	st.Enabled = !approvedDisabled()
-	return st
+	state.Enabled = !approvedDisabled()
+	return state
 }
 
 func approvedDisabled() bool {
-	k, err := registry.OpenKey(registry.CURRENT_USER, approvedKeyPath, registry.QUERY_VALUE)
+	registryKey, err := registry.OpenKey(registry.CURRENT_USER, approvedKeyPath, registry.QUERY_VALUE)
 	if err != nil {
 		return false
 	}
-	defer k.Close()
-	b, _, err := k.GetBinaryValue(product.ShortName)
-	return err == nil && len(b) > 0 && b[0]&1 == 1
+	defer registryKey.Close()
+	content, _, err := registryKey.GetBinaryValue(product.ShortName)
+	return err == nil && len(content) > 0 && content[0]&1 == 1
 }
 
-func setStartup(exe string, on bool) error {
-	if on && isTemporary(exe) {
+func setStartup(executable string, on bool) error {
+	if on && isTemporary(executable) {
 		return errors.New("refusing to register a temporary build for startup")
 	}
-	if ak, err := registry.OpenKey(registry.CURRENT_USER, approvedKeyPath, registry.SET_VALUE); err == nil {
-		ak.DeleteValue(product.ShortName)
-		ak.Close()
+	if approvedKey, err := registry.OpenKey(registry.CURRENT_USER, approvedKeyPath, registry.SET_VALUE); err == nil {
+		approvedKey.DeleteValue(product.ShortName)
+		approvedKey.Close()
 	}
-	k, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
+	registryKey, _, err := registry.CreateKey(registry.CURRENT_USER, runKeyPath, registry.SET_VALUE)
 	if err != nil {
 		return err
 	}
-	defer k.Close()
+	defer registryKey.Close()
 	if on {
-		return k.SetStringValue(product.ShortName, `"`+exe+`"`)
+		return registryKey.SetStringValue(product.ShortName, `"`+executable+`"`)
 	}
-	if err := k.DeleteValue(product.ShortName); err != nil && !errors.Is(err, registry.ErrNotExist) {
+	if err := registryKey.DeleteValue(product.ShortName); err != nil && !errors.Is(err, registry.ErrNotExist) {
 		return err
 	}
 	return nil
 }
 
-// isTemporary reports whether exe lives somewhere that will be deleted, such
+// isTemporary reports whether executable lives somewhere that will be deleted, such
 // as a `go run` build folder. Startup must never point there.
-func isTemporary(exe string) bool {
-	l := strings.ToLower(filepath.Clean(exe))
-	tmp := strings.ToLower(filepath.Clean(os.TempDir())) + `\`
-	return strings.HasPrefix(l, tmp) || strings.Contains(l, `\go-build`)
+func isTemporary(executable string) bool {
+	lower := strings.ToLower(filepath.Clean(executable))
+	temporary := strings.ToLower(filepath.Clean(os.TempDir())) + `\`
+	return strings.HasPrefix(lower, temporary) || strings.Contains(lower, `\go-build`)
 }
