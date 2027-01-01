@@ -556,7 +556,7 @@ func (c *Core) CompleteRebind(k hotkey.Key) error {
 		return err
 	}
 	if b.Get(a) == k {
-		return nil
+		return c.registerAgain(a, k, enabled)
 	}
 	c.regMu.Lock()
 	if k.IsMIDI() {
@@ -598,6 +598,22 @@ func (c *Core) CompleteRebind(k hotkey.Key) error {
 	c.mu.Unlock()
 	c.log.Printf("rebound %s: %s -> %s", a, b.Get(a), k)
 	c.save(s)
+	return nil
+}
+
+// registerAgain handles rebinding an action to the key it already has: the key
+// may have been taken by another application when it was first tried.
+func (c *Core) registerAgain(a hotkey.Action, k hotkey.Key, enabled bool) error {
+	c.syncHotkeys(true)
+	c.mu.Lock()
+	offered := c.offers(c.selectedZoomLocked(), a)
+	c.mu.Unlock()
+	c.regMu.Lock()
+	_, registered := c.registered[a]
+	c.regMu.Unlock()
+	if enabled && offered && !k.IsMIDI() && !registered {
+		return fmt.Errorf("%s: %w", k, hotkey.ErrUnavailable)
+	}
 	return nil
 }
 

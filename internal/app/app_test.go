@@ -754,3 +754,26 @@ func TestRefusingCameraIsRetriedWithPauses(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 }
+
+// Rebinding to the key already bound takes the key if it is free now, and says
+// so if it is not (DCU-031).
+func TestRebindToTheSameKeyRegistersIt(t *testing.T) {
+	r := newRig(t, settings.Defaults())
+	r.reg.taken["F14"] = true
+	r.core.Start()
+	r.core.BeginRebind(hotkey.CloseUp)
+	if err := r.core.CompleteRebind("F14"); !errors.Is(err, hotkey.ErrUnavailable) {
+		t.Errorf("still taken: got %v; want unavailable", err)
+	}
+	r.reg.taken["F14"] = false // the other application has let go
+	r.core.BeginRebind(hotkey.CloseUp)
+	if err := r.core.CompleteRebind("F14"); err != nil {
+		t.Errorf("now free: %v", err)
+	}
+	if key, registered := r.reg.get(hotkey.CloseUp); !registered || key != "F14" {
+		t.Errorf("registered %v %q; want F14", registered, key)
+	}
+	if problem := r.core.Snapshot().HotkeyProblem; problem != "" {
+		t.Errorf("problem still shown: %s", problem)
+	}
+}

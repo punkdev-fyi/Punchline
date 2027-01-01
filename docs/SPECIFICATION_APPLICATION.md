@@ -81,6 +81,9 @@ hotkeys are disabled.
 
 **MUST NOT** pass the captured key on to the application in use.
 
+**MUST** try again to take a key when an action is rebound to the key it already
+has, and report failure if it is still unavailable.
+
 **MUST** say what happened: the new binding, or why it was refused and what stays
 bound.
 
