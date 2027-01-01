@@ -241,6 +241,14 @@ to start at login.
 **MUST** show the true state in the menu, including when the user has turned it
 off in the system's own settings.
 
+**MUST** say in the macOS menu when System Settings has turned it off. Choosing
+the entry then opens Login Items in System Settings and says what to do there,
+because the application cannot reverse that choice. It changes nothing else.
+
+**MUST** have the install script's report, and turning it on from the script, say
+the same. Windows lets the application reverse Task Manager's choice, so there
+the entry turns it on again.
+
 ## DCU-038: diagnostic tools
 
 **MUST** provide a camera probe that lists cameras with their zoom range, steps

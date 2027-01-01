@@ -145,10 +145,31 @@ EOF
 	mv "$PLIST.tmp" "$PLIST"
 }
 
+TURNED_OFF="turned off in System Settings"
+
+# login_status asks the installed app, because only macOS knows whether the
+# user has turned the item off in System Settings. A copy too old to answer
+# leaves the presence of the LaunchAgent.
+login_status() {
+	local answer
+	if [ -x "$EXE" ] && answer="$("$EXE" -login-status 2>/dev/null)" && [ -n "$answer" ]; then
+		echo "$answer"
+	elif [ -f "$PLIST" ]; then
+		echo enabled
+	else
+		echo disabled
+	fi
+}
+
 enable_startup() {
 	[ -x "$EXE" ] || die "not installed ($EXE missing); run install first"
 	write_plist
-	say "start at login enabled -> $EXE"
+	if [ "$(login_status)" = "$TURNED_OFF" ]; then
+		say "start at login is $TURNED_OFF:"
+		say "turn Punchline on under Login Items & Extensions there"
+	else
+		say "start at login enabled -> $EXE"
+	fi
 }
 
 # disable_startup removes the LaunchAgent. It does not boot out a loaded job:
@@ -287,7 +308,7 @@ show_status() {
 	local ver=""
 	[ -f "$APP/Contents/Info.plist" ] && ver="$(defaults read "$APP/Contents/Info" CFBundleShortVersionString 2>/dev/null || true)"
 	say "installed:        $(yesno test -x "$EXE")  ($APP${ver:+, $ver})"
-	say "start at login:   $(if [ -f "$PLIST" ]; then echo enabled; else echo disabled; fi)  ($PLIST)"
+	say "start at login:   $(login_status)  ($PLIST)"
 	say "launchd job:      $(if launchctl print "$GUI_DOMAIN/$LABEL" >/dev/null 2>&1; then echo loaded; else echo not loaded; fi)"
 	local pids
 	pids="$(running_pids)"

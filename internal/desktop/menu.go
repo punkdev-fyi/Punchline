@@ -59,7 +59,21 @@ type Item struct {
 type StartupState struct {
 	Enabled   bool
 	Available bool
-	Note      string // why unavailable
+	Note      string // why it is unavailable, or refused
+	// Refused is set when the user has turned it off in the system's own
+	// settings, which the application cannot reverse.
+	Refused bool
+}
+
+// String is the state in the words the install script prints.
+func (state StartupState) String() string {
+	switch {
+	case state.Enabled:
+		return "enabled"
+	case state.Refused:
+		return state.Note
+	}
+	return "disabled"
 }
 
 // PermissionState describes an OS permission the app needs (macOS Input
@@ -117,7 +131,7 @@ func BuildMenu(sn app.Snapshot, st StartupState, perm PermissionState, m MIDISta
 		})
 	}
 	startText := "Start at Login"
-	if !st.Available && st.Note != "" {
+	if st.Note != "" {
 		startText += " (" + st.Note + ")"
 	}
 	items = append(items, sep(),

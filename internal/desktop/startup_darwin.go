@@ -26,6 +26,12 @@ func launchAgentPath() (string, error) {
 	return filepath.Join(home, "Library", "LaunchAgents", product.BundleID+".plist"), nil
 }
 
+// systemRefusesLogin reports whether the user has turned the launch agent off
+// under Login Items in System Settings. The file stays in place when they do, so
+// its presence alone does not mean it starts at login. Tests replace this,
+// because only a person can change that switch.
+var systemRefusesLogin = loginItemRefused
+
 func startupState(exe string) StartupState {
 	st := StartupState{Available: true}
 	if isTemporary(exe) {
@@ -33,10 +39,31 @@ func startupState(exe string) StartupState {
 	}
 	if p, err := launchAgentPath(); err == nil {
 		if _, err := os.Stat(p); err == nil {
-			st.Enabled = true
+			if systemRefusesLogin(p) {
+				st.Refused = true
+				if st.Note == "" {
+					st.Note = "turned off in System Settings"
+				}
+			} else {
+				st.Enabled = true
+			}
 		}
 	}
 	return st
+}
+
+// toggleStartup turns start at login on or off and returns the state that
+// results. While System Settings refuses it nothing is changed: only the user
+// can allow it again, and the launch agent is what System Settings lists.
+func toggleStartup(exe string) (StartupState, error) {
+	state := startupState(exe)
+	if state.Refused {
+		return state, nil
+	}
+	if err := setStartup(exe, !state.Enabled); err != nil {
+		return state, err
+	}
+	return startupState(exe), nil
 }
 
 func setStartup(exe string, on bool) error {

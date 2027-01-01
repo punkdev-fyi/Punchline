@@ -14,7 +14,7 @@ package desktop
 
 /*
 #cgo CFLAGS: -fobjc-arc
-#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework IOKit
+#cgo LDFLAGS: -framework Cocoa -framework Carbon -framework IOKit -framework ServiceManagement
 #include <stdlib.h>
 #include "shell_darwin.h"
 */
@@ -195,6 +195,13 @@ func (s *Shell) Run(core *app.Core, notices []string) error {
 	s.shutdown()
 	s.release()
 	return nil
+}
+
+// loginItemRefused asks macOS about a launch agent. It needs no permission.
+func loginItemRefused(launchAgent string) bool {
+	path := C.CString(launchAgent)
+	defer C.free(unsafe.Pointer(path))
+	return C.pl_login_item_refused(path) != 0
 }
 
 // RequestQuit asks a running instance to quit. It reports whether one was
@@ -423,11 +430,15 @@ func (s *Shell) run(c Command) {
 	case CmdSelectCamera:
 		s.core.SelectCamera(c.Camera)
 	case CmdToggleStartup:
-		on := !startupState(s.exe).Enabled
-		if err := setStartup(s.exe, on); err != nil {
+		state, err := toggleStartup(s.exe)
+		if err != nil {
 			s.setNotice("Start at Login: could not change: " + err.Error())
-		} else {
-			s.log.Printf("start at login = %v (%s)", on, s.exe)
+			break
+		}
+		s.log.Printf("start at login: %v (%s)", state, s.exe)
+		if state.Refused {
+			s.setNotice("Turn Punchline on under Login Items to start at login")
+			C.pl_open_login_items()
 		}
 	case CmdOpenFolder:
 		p := C.CString(s.cfg.SettingsDir)

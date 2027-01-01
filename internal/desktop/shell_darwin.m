@@ -6,6 +6,7 @@
 #import <Cocoa/Cocoa.h>
 #import <Carbon/Carbon.h>
 #import <IOKit/IOKitLib.h>
+#import <ServiceManagement/ServiceManagement.h>
 #include "shell_darwin.h"
 #include "_cgo_export.h"
 
@@ -232,6 +233,15 @@ void pl_alert(const char *title, const char *text) {
 void pl_open_path(const char *path) {
 	[[NSWorkspace sharedWorkspace] openURL:[NSURL fileURLWithPath:[NSString stringWithUTF8String:path]]];
 }
+
+int pl_login_item_refused(const char *launchAgentPath) {
+	@autoreleasepool {
+		NSURL *launchAgent = [NSURL fileURLWithPath:[NSString stringWithUTF8String:launchAgentPath]];
+		return [SMAppService statusForLegacyURL:launchAgent] == SMAppServiceStatusRequiresApproval;
+	}
+}
+
+void pl_open_login_items(void) { [SMAppService openSystemSettingsLoginItems]; }
 
 static void drain(io_iterator_t it) {
 	io_object_t o;

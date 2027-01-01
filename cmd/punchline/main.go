@@ -22,11 +22,22 @@ var version = "dev"
 
 func main() {
 	quit := flag.Bool("quit", false, "ask the running instance to quit, then exit")
+	loginStatus := flag.Bool("login-status", false, "print whether Punchline starts at login, then exit")
 	flag.Parse()
 	if *quit {
 		if !desktop.RequestQuit() {
 			os.Exit(1)
 		}
+		return
+	}
+
+	if *loginStatus {
+		status, err := desktop.LoginStatus()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, product.ExeName+":", err)
+			os.Exit(1)
+		}
+		fmt.Println(status)
 		return
 	}
 

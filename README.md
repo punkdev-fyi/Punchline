@@ -88,8 +88,8 @@ every change made to the system, and `uninstall` reverses all of them.
 Accessibility), and zoom uses USB control requests (no Camera permission, since
 no video is opened). macOS shows a "Background item added" notice when start at
 login is first enabled. The item is listed under System Settings > General >
-Login Items & Extensions; switching it off there stops it starting at login
-even though the menu still shows Start at Login as on.
+Login Items & Extensions; switching it off there stops it starting at login,
+and the menu and `status` then say so.
 
 No native libraries are bundled: the app links only to macOS system frameworks
 (Cocoa, Carbon, IOKit), and the Insta360 SDK isn't needed.

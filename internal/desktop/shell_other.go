@@ -22,6 +22,8 @@ func (s *Shell) Run(core *app.Core, notices []string) error { return ErrUnsuppor
 func RequestQuit() bool                                     { return false }
 func ReportStartFailure(failure error)                      {}
 
+func startupState(executable string) StartupState { return StartupState{} }
+
 type noReg struct{}
 
 func (noReg) Register(hotkey.Action, hotkey.Key) error { return ErrUnsupportedPlatform }

@@ -24,16 +24,21 @@ marked fixed.
 - **Covering tests:** `TestInsta360WithoutVendorControlsOffersOnlyZoom`, and
   `TestVendorControlClaimMatchesTheControls`, which runs on both platforms.
 
-### FAULT-2: Start at Login can show as on when macOS has turned it off
+### FAULT-2: Start at Login showed as on when macOS had turned it off (fixed)
 
 - **Rule:** DCU-037, the menu shows the true state.
-- **What happens:** after the application is switched off under Login Items in
-  System Settings, the menu still shows Start at Login as on. The status report
-  of the macOS install script says the same.
-- **Cause:** both check only that the launch agent exists.
-- **Likely fix:** not known. The system tool that shows the state needs
-  administrator rights, which DCU-035 rules out.
-- **Covering test:** none yet.
+- **What happened:** after the application was switched off under Login Items in
+  System Settings, the menu still showed Start at Login as on. The status report
+  of the macOS install script said the same.
+- **Cause:** both checked only that the launch agent exists.
+- **Correction, 1 January 2027:** this entry said that the state could only be read
+  with administrator rights. That is true of the system's command line tool, but
+  macOS also offers applications a call that needs none.
+- **Fixed:** 1 January 2027. The menu and the script ask macOS. The switch in System
+  Settings has not been tried by hand yet.
+- **Covering tests:** `TestStartAtLoginShowsOffWhenTheSystemRefusesIt`,
+  `TestChoosingARefusedEntryKeepsTheLaunchAgent` and
+  `TestScriptStatusReportsWhatTheSystemAllows`.
 
 ### FAULT-3: a settings problem could go unmentioned on Windows (fixed)
 

@@ -64,7 +64,7 @@ tested on hardware. Insta360 Link 2 Pro remains the second camera.
 - **Logout / restart:** `applicationShouldTerminate:` runs the same shutdown.
 - **Bundle (done, `scripts/macos/punchline.sh`):** `~/Applications/Punchline.app` (the script removes a bundle left under the old name), built into a temporary folder, ad-hoc signed, then swapped in after the running instance quits. `LSUIElement`, bundle ID `com.thescottbot.punchline`, arm64 only. With no TCC permissions in use, ad-hoc signing's changing code identity doesn't matter. App icon: `cmd/mkicon` draws the menu bar magnifier (armed style) inset in Apple's icon grid (824 px tile on a 1024 canvas) via `icon.AppIcon`, and the script turns it into `Contents/Resources/AppIcon.icns` with `iconutil` (`CFBundleIconFile`). One drawing, two uses.
 - **Uninstall (done):** `punchline -quit` (forced after 5 s); remove the plist; `launchctl bootout` the job if loaded; remove the bundle and `~/Library/Application Support/Punchline` (kept with `--keep-settings`). No `tccutil` step needed. `disable-startup` only removes the plist and never boots out the job, which would kill the running app. A test checks that the script's plist matches the app's byte for byte.
-- **Known gap:** switching the item off in System Settings > Login Items leaves the plist in place, so the menu still shows Start at Login as on. Reading that Background Task Management state needs admin (`sfltool`), so it isn't reflected.
+- **Login Items:** switching the item off in System Settings leaves the plist in place. `SMAppService statusForLegacyURL:` reports that without admin rights, so the menu, and the script through `punchline -login-status`, show it as off. Choosing the entry then opens Login Items.
 
 ### Still to verify on macOS
 
