@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -147,6 +148,9 @@ func Load(path string) (s Settings, problems []string, err error) {
 	if err := dec.Decode(&fields); err != nil || fields == nil {
 		return quarantine("not a JSON object")
 	}
+	if _, err := dec.Token(); !errors.Is(err, io.EOF) {
+		return quarantine("text after the settings")
+	}
 	var version int
 	if raw, ok := fields["version"]; !ok || json.Unmarshal(raw, &version) != nil || version != Version {
 		return quarantine(fmt.Sprintf("version is not %d", Version))
@@ -199,18 +203,18 @@ func Load(path string) (s Settings, problems []string, err error) {
 			s.CloseUpZoom = v
 		},
 		"cameraZoom": func(r json.RawMessage) {
-			var v map[string]ZoomOverride
-			if json.Unmarshal(r, &v) != nil {
-				bad("cameraZoom", "not an object of {normal, halfway, closeUp}")
+			var entries map[string]json.RawMessage
+			if json.Unmarshal(r, &entries) != nil {
+				bad("cameraZoom", "not an object of cameras")
 				return
 			}
-			for id, o := range v {
-				if !validMag(o.Normal, true) || !validMag(o.Halfway, true) || !validMag(o.CloseUp, true) {
-					problems = append(problems, "cameraZoom: an entry is out of range; entry ignored")
-					delete(v, id)
+			for id, entry := range entries {
+				override, entryProblems := loadOverride(entry)
+				problems = append(problems, entryProblems...)
+				if override != (ZoomOverride{}) {
+					s.CameraZoom[id] = override
 				}
 			}
-			s.CameraZoom = v
 		},
 	}
 	names := make([]string, 0, len(fields))
@@ -229,8 +233,9 @@ func Load(path string) (s Settings, problems []string, err error) {
 		s.CameraZoom = map[string]ZoomOverride{}
 	}
 	if s.NormalKey == s.CloseUpKey {
-		problems = append(problems, "normalKey and closeUpKey are the same; using default bindings")
-		s = s.WithBindings(hotkey.DefaultBindings())
+		problems = append(problems, "normalKey and closeUpKey are the same; using their defaults")
+		defaults := Defaults()
+		s.NormalKey, s.CloseUpKey = defaults.NormalKey, defaults.CloseUpKey
 	}
 	// Bindings added later (halfway, tracking, gestures, in that order) give
 	// way on a clash, typically in a file from before they existed whose
@@ -251,6 +256,30 @@ func Load(path string) (s Settings, problems []string, err error) {
 		used = append(used, *k.key)
 	}
 	return s, problems, nil
+}
+
+// loadOverride reads one camera's zoom levels. A bad value loses only itself.
+func loadOverride(entry json.RawMessage) (override ZoomOverride, problems []string) {
+	var values map[string]json.RawMessage
+	if json.Unmarshal(entry, &values) != nil {
+		return override, []string{"cameraZoom: an entry is not an object of {normal, halfway, closeUp}; ignored"}
+	}
+	levels := map[string]*float64{"normal": &override.Normal, "halfway": &override.Halfway, "closeUp": &override.CloseUp}
+	for name, value := range values {
+		level, known := levels[name]
+		if !known {
+			problems = append(problems, fmt.Sprintf("cameraZoom: unknown field %q ignored", name))
+			continue
+		}
+		var magnification float64
+		if json.Unmarshal(value, &magnification) != nil || !validMag(magnification, true) {
+			problems = append(problems, fmt.Sprintf("cameraZoom: %s must be 0 or between 1 and %g; using the general setting", name, MaxMagnification))
+			continue
+		}
+		*level = magnification
+	}
+	sort.Strings(problems)
+	return override, problems
 }
 
 // freeKey returns the first of F15..F24, then F13..F14, not in used.

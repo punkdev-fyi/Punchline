@@ -3,6 +3,7 @@ package settings
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -229,5 +230,39 @@ func TestGesturesKeyMovedOffClash(t *testing.T) {
 	}
 	if err := s.Bindings().Validate(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestTextAfterTheSettingsSetsTheFileAside(t *testing.T) {
+	path := write(t, `{"version":1,"normalKey":"F18"} leftover`)
+	loaded, problems, _ := Load(path)
+	if loaded.NormalKey != "F13" || len(problems) == 0 {
+		t.Fatalf("normalKey %s, problems %q", loaded.NormalKey, problems)
+	}
+	if _, err := os.Stat(path + ".invalid"); err != nil {
+		t.Fatal("not set aside")
+	}
+}
+
+// One bad value loses only itself, not the camera's other overrides, and not
+// other cameras (DCU-032).
+func TestCameraZoomKeepsTheValidValues(t *testing.T) {
+	loaded, problems, _ := Load(write(t, `{"version":1,"cameraZoom":{
+		"one":{"halfway":2.5,"closeUp":99},"two":{"closeUp":"big","normal":1.5},"three":{"closeUp":3,"sideways":2},"four":7}}`))
+	want := map[string]ZoomOverride{"one": {Halfway: 2.5}, "two": {Normal: 1.5}, "three": {CloseUp: 3}}
+	if !reflect.DeepEqual(loaded.CameraZoom, want) {
+		t.Errorf("got %+v; want %+v", loaded.CameraZoom, want)
+	}
+	if len(problems) != 4 {
+		t.Errorf("%d problems; want 4: %q", len(problems), problems)
+	}
+}
+
+// Equal normal and close-up keys go back to their defaults. Other bindings stay.
+func TestEqualKeysLeaveOtherBindingsAlone(t *testing.T) {
+	loaded, problems, _ := Load(write(t, `{"version":1,"normalKey":"F18","closeUpKey":"F18","halfwayKey":"A","trackingKey":"B","gesturesKey":"MIDI CC 1/40"}`))
+	want := hotkey.Bindings{Normal: "F13", CloseUp: "F14", Halfway: "A", Tracking: "B", Gestures: "MIDI CC 1/40"}
+	if loaded.Bindings() != want || len(problems) != 1 {
+		t.Errorf("got %+v, problems %q", loaded.Bindings(), problems)
 	}
 }

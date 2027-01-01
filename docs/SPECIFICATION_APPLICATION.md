@@ -120,10 +120,14 @@ macOS.
 In `cameraZoom`, 0 or a missing value means the general setting applies.
 
 **MUST** replace an invalid field with its default, ignore an unknown one, and
-report both by name without repeating the content.
+report both by name without repeating the content. Inside `cameraZoom` a bad value
+loses only itself: the rest of that camera's values, and other cameras, are kept.
 
-**MUST** set aside a file that is over 64 KiB, is not valid or has another
-version, by renaming it `settings.json.invalid`, and start from the defaults.
+**MUST** put `normalKey` and `closeUpKey` back to their defaults when they are
+equal, and leave the other bindings alone.
+
+**MUST** set aside a file that is over 64 KiB, is not valid, has
+anything after the settings or has another version, by renaming it `settings.json.invalid`, and start from the defaults.
 
 **MUST** keep older bindings when a newer action's default key is already taken.
 The newer action moves to the next free function key. The order of age is normal
