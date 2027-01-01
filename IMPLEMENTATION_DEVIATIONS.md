@@ -35,7 +35,7 @@ marked fixed.
   with administrator rights. That is true of the system's command line tool, but
   macOS also offers applications a call that needs none.
 - **Fixed:** 1 January 2027. The menu and the script ask macOS. The switch in System
-  Settings has not been tried by hand yet.
+  Settings was tried by hand the same day, and the menu showed the true state.
 - **Covering tests:** `TestStartAtLoginShowsOffWhenTheSystemRefusesIt`,
   `TestChoosingARefusedEntryKeepsTheLaunchAgent` and
   `TestScriptStatusReportsWhatTheSystemAllows`.

@@ -42,7 +42,9 @@ for the launch agents on the Mac, without administrator rights.
 - It answered 3, not found, for two of the agents present. That answer, and 0, are
   therefore not taken to mean that the user turned an agent off.
 - The header says that 2, requires approval, is the answer once a user has revoked
-  consent. No agent on the Mac was in that state, so **2 has been read, not seen**.
+  consent. No agent on the Mac was in that state, so 2 was read, not seen.
+- Later the same day Punchline was switched off in System Settings, and its menu
+  showed that. Only an answer of 2 makes it do so, so **2 has now been seen**.
 
 This corrects an earlier record, which said that the state needs administrator rights.
 
