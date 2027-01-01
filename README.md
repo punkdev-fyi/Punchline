@@ -1,3 +1,5 @@
+![Punchline: An unannounced webcam close-up, one key, mid-call](docs/banner.svg)
+
 # Punchline
 
 Keyboard-triggered webcam zoom from the system tray, for delivering an
