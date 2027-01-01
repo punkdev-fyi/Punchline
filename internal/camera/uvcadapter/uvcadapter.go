@@ -46,12 +46,18 @@ type VendorMode struct {
 	Switching byte    // byte 0 while a mode change is in progress
 }
 
-func (m Model) capability() camera.ZoomCapability {
+// capability is what the model offers on this platform. Tracking and gestures
+// need vendor controls, which not every platform's backend can reach.
+func (a *Adapter) capability(m Model) camera.ZoomCapability {
+	vendorControls := false
+	if backend, ok := a.backend.(uvc.VendorControlBackend); ok {
+		vendorControls = backend.SupportsVendorControls()
+	}
 	return camera.ZoomCapability{
 		MaxMagnification:     m.MaxMagnification,
 		HalfwayMagnification: m.HalfwayMagnification,
-		Tracking:             m.Tracking != nil,
-		Gestures:             m.Gestures != nil,
+		Tracking:             vendorControls && m.Tracking != nil,
+		Gestures:             vendorControls && m.Gestures != nil,
 	}
 }
 
@@ -105,7 +111,7 @@ func (a *Adapter) scan() ([]found, error) {
 		if count[m.Name] > 1 {
 			name = fmt.Sprintf("%s (%d)", m.Name, count[m.Name])
 		}
-		out = append(out, found{n, m, camera.DeviceInfo{ID: a.id(n), Name: name, Model: m.Name, Adapter: a.name, Zoom: m.capability()}})
+		out = append(out, found{n, m, camera.DeviceInfo{ID: a.id(n), Name: name, Model: m.Name, Adapter: a.name, Zoom: a.capability(m)}})
 	}
 	return out, nil
 }
@@ -160,7 +166,7 @@ type device struct {
 func (d *device) Info() camera.DeviceInfo { return d.info }
 
 func (d *device) Capability() camera.ZoomCapability {
-	c := d.model.capability()
+	c := d.info.Zoom // the same answer as at discovery
 	c.Description = fmt.Sprintf("UVC zoom raw %d..%d step %d default %d = 1x..%gx",
 		d.r.Min, d.r.Max, d.r.Step, d.r.Default, d.model.MaxMagnification)
 	if c.HalfwayMagnification > 0 {

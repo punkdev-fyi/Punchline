@@ -45,6 +45,14 @@ type Backend interface {
 	Open(path string) (Control, error)
 }
 
+// VendorControlBackend is implemented by backends that can tell whether their
+// controls reach a manufacturer's own controls (Inspector and ExtensionWriter).
+// Adapters ask before offering an action that needs one, so that it is never
+// offered where it cannot work. A backend without this method reaches none.
+type VendorControlBackend interface {
+	SupportsVendorControls() bool
+}
+
 // Request is a UVC class GET request code.
 type Request uint8
 

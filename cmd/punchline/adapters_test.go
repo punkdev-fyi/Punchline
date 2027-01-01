@@ -250,3 +250,33 @@ func TestInsta360ToggleGestures(t *testing.T) {
 		}
 	}
 }
+
+// Where the platform cannot send vendor commands, tracking and gestures are not
+// offered, before or after the camera is opened. Zoom is unaffected (DCU-016).
+func TestInsta360WithoutVendorControlsOffersOnlyZoom(t *testing.T) {
+	backend := &uvcfake.Backend{
+		Nodes:                 []uvc.Node{{Path: "cam", VendorID: 0x2e1a, ProductID: 0x4c06, StableID: "2e1a:4c06"}},
+		Range:                 uvc.Range{Min: 100, Max: 400, Step: 1},
+		WithoutVendorControls: true,
+	}
+	adapter := insta360.New(backend)
+	discovered, err := adapter.Discover()
+	if err != nil || len(discovered) != 1 {
+		t.Fatalf("discover: %v %+v", err, discovered)
+	}
+	opened, err := adapter.Open(discovered[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer opened.Close()
+	for when, capability := range map[string]camera.ZoomCapability{
+		"discovered": discovered[0].Zoom, "opened": opened.Capability(),
+	} {
+		if capability.Tracking || capability.Gestures {
+			t.Errorf("%s: offers tracking %v, gestures %v", when, capability.Tracking, capability.Gestures)
+		}
+		if capability.MaxMagnification != 4 || capability.HalfwayMagnification != 2 {
+			t.Errorf("%s: zoom levels changed: %+v", when, capability)
+		}
+	}
+}

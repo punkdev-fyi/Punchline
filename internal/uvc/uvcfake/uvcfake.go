@@ -19,9 +19,15 @@ type Backend struct {
 	Range      uvc.Range
 	Extensions []uvc.Extension
 	XU         map[[2]uint8][]byte
-	sets       []int32
-	writes     [][]byte
+	// WithoutVendorControls stands in for a platform whose backend cannot
+	// reach vendor controls.
+	WithoutVendorControls bool
+	sets                  []int32
+	writes                [][]byte
 }
+
+// SupportsVendorControls implements uvc.VendorControlBackend.
+func (b *Backend) SupportsVendorControls() bool { return !b.WithoutVendorControls }
 
 func (b *Backend) Enumerate() ([]uvc.Node, error) {
 	b.mu.Lock()

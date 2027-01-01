@@ -196,6 +196,9 @@ const (
 
 type iokit struct{}
 
+// SupportsVendorControls implements VendorControlBackend.
+func (iokit) SupportsVendorControls() bool { return true }
+
 // System returns the IOKit backend.
 func System() Backend { return iokit{} }
 

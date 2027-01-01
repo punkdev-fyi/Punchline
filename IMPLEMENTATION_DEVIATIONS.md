@@ -9,18 +9,20 @@ An entry marked open has no decision from the author yet.
 
 ## Faults
 
-The software does not do what the specification says. These are bugs.
+The software does not do what the specification says. These are bugs, unless
+marked fixed.
 
-### F1: tracking and gestures are offered on Windows, where they do not work
+### F1: tracking and gestures were offered on Windows, where they do not work (fixed)
 
 - **Rule:** DCU-016, an action is offered only where it works on the platform.
-- **What happens:** with a Link 2 Pro on Windows, the menu lists both actions and
-  takes `F16` and `F17` from other applications. A press only logs an error.
-- **Cause:** the offer depends on the camera model alone. The Windows camera
+- **What happened:** with a Link 2 Pro on Windows, the menu listed both actions
+  and took `F16` and `F17` from other applications. A press only logged an error.
+- **Cause:** the offer depended on the camera model alone. The Windows camera
   control cannot send the commands.
-- **Evidence:** read from the source. Not seen on a Windows machine.
-- **Likely fix:** offer them only when the opened camera can take the commands.
-- **Covering test:** none yet.
+- **Fixed:** 1 January 2027. The offer now also depends on whether the platform's
+  camera control can send them. Not seen on a Windows machine with the camera.
+- **Covering tests:** `TestInsta360WithoutVendorControlsOffersOnlyZoom`, and
+  `TestVendorControlClaimMatchesTheControls`, which runs on both platforms.
 
 ### F2: Start at Login can show as on when macOS has turned it off
 
@@ -64,7 +66,7 @@ The software does not do what the specification says. These are bugs.
   Windows.
 - **Options:** build them for Windows, or make them macOS features in the
   specification.
-- **Recommendation:** build them, with F1 fixed first.
+- **Recommendation:** build them.
 - **Covering test:** none.
 
 ## Departures from the datum
