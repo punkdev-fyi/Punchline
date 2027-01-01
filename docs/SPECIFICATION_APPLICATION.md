@@ -38,7 +38,7 @@ binding, in 127 characters or fewer.
 
 1. the name, then the camera and its state
 2. the MIDI state from DCU-027, when there is something to say
-3. any hotkey problem
+3. any hotkey problem, and any failure to save settings
 4. Select Camera, when there is a choice to make
 5. Hotkeys Enabled
 6. one Rebind entry for each action the camera offers, with its magnification
@@ -125,7 +125,9 @@ version, by renaming it `settings.json.invalid`, and start from the defaults.
 The newer action moves to the next free function key. The order of age is normal
 and close-up, halfway, tracking, gestures.
 
-**MUST NOT** leave a damaged or partial file if saving fails.
+**MUST NOT** leave a damaged or partial file if saving fails. The change still
+applies until the application quits, and the menu and any rebinding say that it was
+not saved.
 
 Changes made by hand take effect at the next start.
 

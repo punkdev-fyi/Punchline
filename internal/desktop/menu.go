@@ -85,6 +85,9 @@ func BuildMenu(sn app.Snapshot, st StartupState, perm PermissionState, m MIDISta
 	if sn.HotkeyProblem != "" {
 		items = append(items, label("Hotkey problem: "+truncate(sn.HotkeyProblem, 70)))
 	}
+	if sn.SaveProblem != "" {
+		items = append(items, label("Settings not saved: "+truncate(sn.SaveProblem, 66)))
+	}
 	if showChooser(sn) {
 		var sub []Item
 		for _, c := range sn.Cameras {

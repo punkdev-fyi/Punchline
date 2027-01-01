@@ -91,6 +91,8 @@ type shellRig struct {
 	ui     *fakeUI
 	rb     *rebinder
 	saved  []settings.Settings
+
+	saveFailure error
 }
 
 func newShellRig(t *testing.T) *shellRig {
@@ -99,7 +101,7 @@ func newShellRig(t *testing.T) *shellRig {
 	r.core = app.New(app.Options{
 		Adapters:  []camera.Adapter{r.cam},
 		Registrar: r.table,
-		Store:     storeFunc(func(s settings.Settings) error { r.saved = append(r.saved, s.Clone()); return nil }),
+		Store:     storeFunc(func(s settings.Settings) error { r.saved = append(r.saved, s.Clone()); return r.saveFailure }),
 		Settings:  settings.Defaults(),
 	})
 	t.Cleanup(r.core.Shutdown)
@@ -330,5 +332,23 @@ func TestTableIDsWrapAndSkipLiveOnes(t *testing.T) {
 	}
 	if a, _, _ := tb.lookup(1); a != hotkey.Normal {
 		t.Fatal("live ID reused")
+	}
+}
+
+func TestRebindSaysWhenItCouldNotBeSaved(t *testing.T) {
+	r := newShellRig(t)
+	r.saveFailure = errors.New("disk full")
+	r.rb.Start(hotkey.CloseUp)
+	r.rb.Captured("F18", true, 0)
+	if shown := r.ui.last(); !shown.warn || !strings.Contains(shown.text, "Close-Up is now F18") || !strings.Contains(shown.text, "not saved") {
+		t.Errorf("%+v", shown)
+	}
+	menu := BuildMenu(r.core.Snapshot(), StartupState{}, PermissionState{}, MIDIState{})
+	found := false
+	for _, entry := range menu {
+		found = found || strings.HasPrefix(entry.Text, "Settings not saved")
+	}
+	if !found {
+		t.Error("the menu does not mention it")
 	}
 }

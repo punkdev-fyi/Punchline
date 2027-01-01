@@ -777,3 +777,28 @@ func TestRebindToTheSameKeyRegistersIt(t *testing.T) {
 		t.Errorf("problem still shown: %s", problem)
 	}
 }
+
+type failingStore struct{ failure error }
+
+func (s *failingStore) Save(settings.Settings) error { return s.failure }
+
+// Settings that could not be saved still apply, and the problem is shown until a
+// save works (DCU-032).
+func TestUnsavedSettingsAreReported(t *testing.T) {
+	store := &failingStore{failure: errors.New("disk full")}
+	core := New(Options{Registrar: newReg(), Store: store, Settings: settings.Defaults()})
+	defer core.Shutdown()
+	core.Start()
+	core.BeginRebind(hotkey.CloseUp)
+	if err := core.CompleteRebind("F18"); err != nil {
+		t.Fatal(err)
+	}
+	if shown := core.Snapshot(); shown.Bindings.CloseUp != "F18" || !strings.Contains(shown.SaveProblem, "disk full") {
+		t.Errorf("binding %s, problem %q", shown.Bindings.CloseUp, shown.SaveProblem)
+	}
+	store.failure = nil
+	core.SetEnabled(false)
+	if problem := core.Snapshot().SaveProblem; problem != "" {
+		t.Errorf("still shown after a save worked: %s", problem)
+	}
+}

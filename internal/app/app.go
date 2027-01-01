@@ -105,6 +105,8 @@ type Snapshot struct {
 	Rebinding     bool
 	RebindAction  hotkey.Action
 	HotkeyProblem string
+	// SaveProblem says why the latest settings are not on disk; "" when they are.
+	SaveProblem string
 	// Actions lists the selected camera's actions in menu order: Normal and
 	// Close-Up always, Halfway and Tracking when the camera's model has them.
 	Actions []ActionEntry
@@ -126,6 +128,7 @@ type Core struct {
 	rebinding     bool
 	rebindAction  hotkey.Action
 	hotkeyProblem string
+	saveProblem   string
 	// failures counts camera commands that failed in a row. Retries wait
 	// longer each time, and only the first is logged.
 	failures int
@@ -226,6 +229,7 @@ func (c *Core) Snapshot() Snapshot {
 		Rebinding:     c.rebinding,
 		RebindAction:  c.rebindAction,
 		HotkeyProblem: c.hotkeyProblem,
+		SaveProblem:   c.saveProblem,
 	}
 	pref := camera.DeviceID(c.set.PreferredCamera)
 	seen := false
@@ -621,8 +625,17 @@ func (c *Core) save(s settings.Settings) {
 	if c.opts.Store == nil {
 		return
 	}
+	problem := ""
 	if err := c.opts.Store.Save(s); err != nil {
 		c.log.Printf("saving settings: %v", err)
+		problem = err.Error()
+	}
+	c.mu.Lock()
+	changed := c.saveProblem != problem
+	c.saveProblem = problem
+	c.mu.Unlock()
+	if changed {
+		c.notify()
 	}
 }
 

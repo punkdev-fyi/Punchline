@@ -100,6 +100,10 @@ func (r *rebinder) Captured(k hotkey.Key, ok bool, code uint32) {
 			r.finish("Rebind failed", fmt.Sprintf("%v.\n%s stays on %s.", err, a, old), true)
 			return
 		}
+		if problem := r.core.Snapshot().SaveProblem; problem != "" {
+			r.finish("Rebound, not saved", fmt.Sprintf("%s is now %s, but it was not saved and will be lost on quitting: %s.", a, k, problem), true)
+			return
+		}
 		r.finish("Rebound", fmt.Sprintf("%s is now %s.", a, k), false)
 	}
 }
