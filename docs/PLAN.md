@@ -1,8 +1,10 @@
 # Plan and status
 
-Spec: Disciplinary Close-Up v0.5 (the app is named **Punchline**). Development started on Windows; macOS second.
+The contract is [SPECIFICATION.md](SPECIFICATION.md) and the files it lists. This
+file holds how it is built and how far it has got. Development started on
+Windows; macOS second.
 
-Spec correction: the primary camera is the **Anker PowerConf C200** (291a:3369),
+Correction to specification version 0.5, now DCU-016: the primary camera is the **Anker PowerConf C200** (291a:3369),
 not the Logitech StreamCam. The StreamCam adapter is kept but has not been
 tested on hardware. Insta360 Link 2 Pro remains the second camera.
 

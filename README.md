@@ -9,7 +9,10 @@ close-up, **F13** to return to normal framing, and on cameras that offer them
 to switch hand gestures on or off. No companion
 software, no window, no network.
 
-Status: implemented on Windows and macOS (Apple Silicon). See [docs/PLAN.md](docs/PLAN.md).
+Status: implemented on Windows and macOS (Apple Silicon). What it does is set by
+the [specification](docs/SPECIFICATION.md), and anything that falls short of it is
+in [IMPLEMENTATION_DEVIATIONS.md](IMPLEMENTATION_DEVIATIONS.md).
+[docs/PLAN.md](docs/PLAN.md) holds the design decisions and progress.
 
 ## Supported cameras
 

@@ -52,7 +52,10 @@ go run ./cmd/uvcprobe -controls               # macOS: advertised controls (priv
 Run the probe again while Teams or Discord shows the camera to confirm control
 while the camera is streaming.
 
-## Acceptance checklist (spec section 9)
+## Acceptance checklist
+
+The criteria, under the same numbers, are in [SPECIFICATION.md](SPECIFICATION.md) and
+the files it lists.
 
 | # | Check | Windows | macOS |
 |---|---|---|---|
@@ -72,7 +75,7 @@ while the camera is streaming.
 | 14 | Quit ends the process | | pass (menu Quit and `-quit`, also with the menu open) |
 | 15 | Start at Login off (tray or script) is respected | | plist removal verified; login check pending |
 | 16 | Desktop isolated from camera / app logic (`internal/repocheck`) | auto | auto |
-| 17 | Halfway (not in spec): Insta360 menu shows 3 levels and F15 = 2×; PowerConf menu shows 2 and F15 reaches other apps | | |
-| 18 | MIDI (not in spec): Rebind a level to a RØDECaster pad, the pad zooms, the old key reaches other apps, a knob turned during Rebind is ignored | n/a (planned) | pass (pad binding and zoom, incl. rapid alternating 1×/4× presses) |
-| 19 | Tracking On/Off (not in spec): with the Insta360 circle green, press F16 (or its pad): blue, tracking; press again: green, stops; after the camera drops tracking by itself, one press turns it back on; PowerConf menu shows no Tracking entry | n/a (planned) | pass (F16 toggles blue/green both ways) |
-| 20 | Gestures On/Off (not in spec): press F17 with gestures on: palm no longer toggles tracking; press again: they work again; Link Controller shows the same state | n/a (planned) | pass (F17 toggles both ways) |
+| 17 | Halfway (DCU-020): Insta360 menu shows 3 levels and F15 = 2×; PowerConf menu shows 2 and F15 reaches other apps | | |
+| 18 | MIDI (DCU-024 to DCU-027): Rebind a level to a RØDECaster pad, the pad zooms, the old key reaches other apps, a knob turned during Rebind is ignored | n/a (planned) | pass (pad binding and zoom, incl. rapid alternating 1×/4× presses) |
+| 19 | Tracking On/Off (DCU-021): with the Insta360 circle green, press F16 (or its pad): blue, tracking; press again: green, stops; after the camera drops tracking by itself, one press turns it back on; PowerConf menu shows no Tracking entry | n/a (planned) | pass (F16 toggles blue/green both ways) |
+| 20 | Gestures On/Off (DCU-022): press F17 with gestures on: palm no longer toggles tracking; press again: they work again; Link Controller shows the same state | n/a (planned) | pass (F17 toggles both ways) |

@@ -1,6 +1,8 @@
 # Camera controls: what else a button could drive
 
-Status: findings and ideas; nothing beyond zoom is built. Listed with
+Status: tracking and gestures are built (DCU-021 to DCU-023 in
+[SPECIFICATION_CAMERAS.md](SPECIFICATION_CAMERAS.md)). Everything else here is a
+finding or an idea. Listed with
 `go run ./cmd/uvcprobe -controls` (macOS, read-only: GET requests only).
 
 ## Insta360 Link 2 Pro (probed 2026-12-02, during a live call, no visible effect)
@@ -174,8 +176,9 @@ was first tested with `uvcprobe -tracking on|off`: on settled in about 1 s
 (the mode byte reads `ff` while switching), off in about 0.1 s. The unit
 11 / 2 flag follows by itself, so only the mode control is written.
 
-Not yet found: the gesture master switch and privacy. Both need a toggle in
-Insta360 Link Controller (or the SDK's test tool) between snapshots.
+Not yet found at this point: the gesture switch (found later the same day, below)
+and privacy, which is still not found. Both need a toggle in Insta360 Link
+Controller (or the SDK's test tool) between snapshots.
 
 ### Gestures: found (2026-12-02)
 

@@ -1,0 +1,202 @@
+# The application: additions to the specification
+
+Read after [SPECIFICATION_MIDI.md](SPECIFICATION_MIDI.md). It adds DCU-028 to
+DCU-038, for changes made up to 2 December 2026.
+
+It replaces the name given in version 0.5. Everything else here adds detail to
+DCU-006 and DCU-008 to DCU-015.
+
+## DCU-028: name and icon
+
+**MUST** be called Punchline wherever a name is shown.
+
+**MUST** use one drawing for the tray icon, the menu bar icon and the macOS
+application icon: a magnifying glass on a dark rounded tile with a neon pink
+outline, in Thyme's colours.
+
+**MUST** leave the inside of the lens clear at every size. The handle joins the
+ring from outside.
+
+**MUST** inset the macOS application icon within the margin other applications
+use, so that it appears the same size as theirs.
+
+**MUST** show the tray and menu bar icon in pink when a press would act, and muted
+when hotkeys are disabled, the camera is not connected, or a hotkey could not be
+registered.
+
+**MUST** give the same state in words in the icon's hover text and in the menu, so
+that colour is never the only sign. The icon is read at the size of a menu bar, on
+light and dark backgrounds.
+
+The hover text holds the name, the camera and its state, and each action's
+binding, in 127 characters or fewer.
+
+## DCU-029: the menu
+
+**MUST** hold, in this order:
+
+1. the name, then the camera and its state
+2. the MIDI state from DCU-027, when there is something to say
+3. any hotkey problem
+4. Select Camera, when there is a choice to make
+5. Hotkeys Enabled
+6. one Rebind entry for each action the camera offers, with its magnification
+   where it has one and its current binding
+7. Start at Login
+8. Open Settings Folder
+9. Quit
+
+**MUST** order the actions as Normal Zoom, Halfway, Close-Up, Tracking On/Off,
+Gestures On/Off.
+
+**MUST** tell the user when settings could not be read in full: by a notification
+on Windows, and by a line in the menu on macOS.
+
+**MUST NOT** show the application in the macOS Dock or application switcher.
+
+## DCU-030: keys
+
+**MUST** allow any single key without a modifier to be bound, `Esc` excepted: the
+function keys, letters, digits, the number pad, navigation, punctuation and, on
+Windows, media keys. An ordinary key that is bound stops reaching other
+applications while hotkeys are enabled, which is accepted.
+
+macOS has no codes for `F21` to `F24`. It cannot tell Print Screen, Scroll Lock
+and Pause from `F13`, `F14` and `F15`, and does not deliver media and volume keys
+as keys.
+
+**MUST** refuse those on macOS and say that they are not available.
+
+**MUST** hold exactly the keys of the actions on offer, and release them all when
+hotkeys are disabled.
+
+**DECIDE SD1** Whether DCU-006 should require `F21` to `F24` on macOS at all. See
+IMPLEMENTATION_DEVIATIONS.md.
+
+## DCU-031: rebinding in detail
+
+**MUST** cancel after 15 seconds without a press, leaving the binding as it was.
+
+**MUST NOT** pass the captured key on to the application in use.
+
+**MUST** say what happened: the new binding, or why it was refused and what stays
+bound.
+
+On macOS a small panel asks for the press, and closing it or clicking elsewhere
+cancels. Windows uses notifications and no window.
+
+## DCU-032: the settings file
+
+**MUST** be called `settings.json`, in the Punchline folder under the user's local
+application data on Windows, or under Application Support in the user's Library on
+macOS.
+
+**MUST** hold these fields and no others:
+
+| Field | Meaning | Allowed | Default |
+|---|---|---|---|
+| `version` | the format | 1 | 1 |
+| `hotkeysEnabled` | whether hotkeys act | true or false | true |
+| `normalKey` | binding | a key or MIDI trigger | `F13` |
+| `closeUpKey` | binding | a key or MIDI trigger | `F14` |
+| `halfwayKey` | binding | a key or MIDI trigger | `F15` |
+| `trackingKey` | binding | a key or MIDI trigger | `F16` |
+| `gesturesKey` | binding | a key or MIDI trigger | `F17` |
+| `preferredCamera` | the chosen camera | up to 512 bytes | none |
+| `normalZoom` | magnification | 1 to 16 | 1 |
+| `halfwayZoom` | magnification | 0, or 1 to 16 | 0, the camera's halfway level |
+| `closeUpZoom` | magnification | 0, or 1 to 16 | 0, the camera's highest |
+| `cameraZoom` | overrides for one camera | `normal`, `halfway`, `closeUp`, each 0 or 1 to 16 | none |
+
+In `cameraZoom`, 0 or a missing value means the general setting applies.
+
+**MUST** replace an invalid field with its default, ignore an unknown one, and
+report both by name without repeating the content.
+
+**MUST** set aside a file that is over 64 KiB, is not valid or has another
+version, by renaming it `settings.json.invalid`, and start from the defaults.
+
+**MUST** keep older bindings when a newer action's default key is already taken.
+The newer action moves to the next free function key. The order of age is normal
+and close-up, halfway, tracking, gestures.
+
+**MUST NOT** leave a damaged or partial file if saving fails.
+
+Changes made by hand take effect at the next start.
+
+## DCU-033: one instance
+
+**MUST** run one instance for each user. A second launch ends by itself and points
+to the first: Windows shows a notification, macOS opens the running menu.
+
+**MUST** accept `-quit` on the command line to ask the running instance to quit,
+cleanly and even while its menu is open.
+
+**MUST** shut down in the same way at logout.
+
+## DCU-034: the log
+
+**MUST** keep `punchline.log` beside the settings, up to 1 MiB with one earlier
+file.
+
+**MUST** record starting and stopping, cameras connecting and releasing, each
+action with how long it took, rebinds, and every fault.
+
+The settings and the log hold the camera's identity, including its serial number
+where it has one. Neither leaves the machine.
+
+## DCU-035: permissions
+
+**MUST** need no permission on macOS: not Input Monitoring, Accessibility or
+Camera. No video is ever opened.
+
+**MUST** need no administrator rights to install, run or remove on either
+platform.
+
+## DCU-036: installing and removing
+
+**MUST** put these on the machine and nothing else, and remove all of them on
+uninstall:
+
+| | Windows | macOS |
+|---|---|---|
+| Application | `Programs\Punchline` in the user's local application data | `Punchline.app` in the user's own Applications folder |
+| Start at login | a start entry for the user | a launch agent for the user |
+| Settings and log | as in DCU-032 | as in DCU-032 |
+
+**MUST** let uninstalling keep the settings when asked.
+
+**MUST** let installing use a ready built copy, skip starting the application, and
+skip start at login.
+
+**MUST** ask a running copy to quit before replacing it, and force it after
+5 seconds.
+
+**MUST** report on request whether the application is installed, running, and set
+to start at login.
+
+**MUST** remove a macOS copy left under the earlier name, Disciplinary Close-Up.
+
+## DCU-037: start at login
+
+**MUST** have one setting, which the menu and the install script both control.
+
+**MUST** keep the running application open when the setting is turned off.
+
+**MUST** refuse, and say why, when running from a temporary build.
+
+**MUST** show the true state in the menu, including when the user has turned it
+off in the system's own settings.
+
+## DCU-038: diagnostic tools
+
+**MUST** provide a camera probe that lists cameras with their zoom range, steps
+through the range, times commands, and on macOS lists every control a camera
+advertises.
+
+**MUST** provide a MIDI probe that lists inputs, prints each message marked as a
+press or a release, and sums up each control at the end.
+
+**MUST** only read from a camera unless an option that changes something is given.
+
+They are for finding out what hardware does. The application does not need them.
